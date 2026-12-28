@@ -294,6 +294,10 @@ static void dz_break_ctl(struct uart_port *port, int on)
 /* The receiver goes on in set_termios(), which comes next. */
 static int dz_startup(struct uart_port *port)
 {
+	struct dz *dz = port->private_data;
+
+	/* Nothing is on its way out. */
+	dz->sent[dz_index(port)] = jiffies - HZ;
 	return 0;
 }
 
