@@ -27,10 +27,10 @@ static inline int syscall_get_nr(struct task_struct *task, struct pt_regs *regs)
 	return in_syscall(regs) ? regs->code : -1;
 }
 
-/* A debugger may have made it forget_syscall() before. */
+/* A debugger may change its mind: -1 is no system call, and then it may be one again. */
 static inline void syscall_set_nr(struct task_struct *task, struct pt_regs *regs, int nr)
 {
-	regs->vector = SCB_CHMK;
+	regs->vector = nr == -1 ? 0 : SCB_CHMK;
 	regs->code = nr;
 }
 

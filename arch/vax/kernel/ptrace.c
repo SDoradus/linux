@@ -35,10 +35,7 @@ static int genregs_set(struct task_struct *target, const struct user_regset *reg
 	memcpy(regs->r, &u, 15 * sizeof(unsigned long));
 	regs->pc = u.pc;
 	regs->psl = (u.psl & PSL_USER_MASK) | PSL_USER;
-	if (u.orig_r0 == -1)
-		forget_syscall(regs);
-	else
-		syscall_set_nr(target, regs, u.orig_r0);
+	syscall_set_nr(target, regs, u.orig_r0);
 	return 0;
 }
 
