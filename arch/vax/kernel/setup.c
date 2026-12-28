@@ -129,6 +129,11 @@ static void __init setup_memory(void)
 	memblock_set_current_limit(min(memory_size, EARLY_LIMIT));
 
 	if (IS_ENABLED(CONFIG_BLK_DEV_INITRD) && boot_params.initrd_size) {
+		if (boot_params.initrd_start > memory_size ||
+		    boot_params.initrd_size > memory_size - boot_params.initrd_start)
+			panic("Not enough memory: %lu KB, and the initrd ends at %lu KB",
+			      memory_size / SZ_1K,
+			      (boot_params.initrd_start + boot_params.initrd_size) / SZ_1K);
 		initrd_start = (unsigned long)__va(boot_params.initrd_start);
 		initrd_end = initrd_start + boot_params.initrd_size;
 		memblock_reserve(boot_params.initrd_start, boot_params.initrd_size);
