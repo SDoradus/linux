@@ -162,16 +162,20 @@ void __init setup_arch(char **cmdline_p)
 	paging_init();
 }
 
-/* Drivers may wait for memory forever, so say it before them. */
+/*
+ * With too little memory, drivers may wait for it forever, and programs only
+ * read their pages from the disk again and again. So say it before both.
+ */
 static int __init check_free_memory(void)
 {
 	unsigned long free = nr_free_pages() * (PAGE_SIZE / SZ_1K);
 
 	if (free < SZ_1M / SZ_1K)
-		pr_warn("Only %lu KB of memory left, this may not be enough to start\n", free);
+		pr_warn_once("Only %lu KB of memory left, this may not be enough\n", free);
 	return 0;
 }
 core_initcall(check_free_memory);
+late_initcall_sync(check_free_memory);
 
 static int show_cpuinfo(struct seq_file *m, void *v)
 {
