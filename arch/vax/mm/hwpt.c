@@ -448,7 +448,8 @@ early_param("vmalloc", parse_vmalloc);
  *
  *	memory	table: memory	vmalloc		windows		pool	together
  *	32 MB	256 KB		64 KB		8 * 17 KB	128 KB	1.8 %
- *	16 MB	128 KB		64 KB		4 *  9 KB	64 KB	1.8 %
+ *	16 MB	128 KB		32 KB		4 *  9 KB	64 KB	1.6 %
+ *	 8 MB	 64 KB		16 KB		4 *  5 KB	32 KB	1.6 %
  */
 void __init paging_init(void)
 {
@@ -462,7 +463,7 @@ void __init paging_init(void)
 	nr_windows = clamp(memory / SZ_4M, 4, 16);
 	nr_tables = clamp(memory / SZ_128K, 64, 4096);
 	if (!vmalloc_size)
-		vmalloc_size = max(memory / 4, SZ_8M);
+		vmalloc_size = max(memory / 4, SZ_2M);
 
 	vmalloc_start = PAGE_OFFSET + memory + SZ_64K;
 	vmalloc_end = vmalloc_start + ALIGN(vmalloc_size, SZ_1M);
