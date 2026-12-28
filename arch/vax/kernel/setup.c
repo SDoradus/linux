@@ -33,12 +33,14 @@ static unsigned long rom_bitmap __initdata;
 static unsigned long memory_size __initdata;
 
 /*
- * Pages of system space for use before paging_init(), at the end of what
- * head.S mapped
+ * Pages of system space for use before paging_init(), above the user page. The
+ * memory that belongs there cannot be reached until then.
  */
-#define EARLY_PROBE	(PAGE_OFFSET + BOOT_MAPPED - PAGE_SIZE)
-#define EARLY_BOARD	(EARLY_PROBE - BOARD_PAGES * PAGE_SIZE)
-#define EARLY_LIMIT	(EARLY_BOARD - PAGE_OFFSET)
+#define EARLY_BOARD	(USER_PAGE + PAGE_SIZE)
+#define EARLY_PROBE	(EARLY_BOARD + BOARD_PAGES * PAGE_SIZE)
+#define EARLY_END	(EARLY_PROBE + PAGE_SIZE)
+
+static unsigned long early_mapped __initdata = BOOT_MAPPED;
 
 /* The largest memory a KA655 can have is 64 MB, simulators allow 512 MB. */
 #define MEMORY_MAX	0x20000000
@@ -115,6 +117,25 @@ static void __init reserve_qbus_map(void)
 	__raw_writel(map, cqbic + CQBIC_MBR);
 }
 
+/* Map more memory than head.S did, see asm/setup.h. */
+static void __init map_early_memory(void)
+{
+	unsigned long end = min(memory_size, BOOT_MAPPED_MAX);
+
+	for (; early_mapped < end; early_mapped += PAGE_SIZE)
+		system_page_set((unsigned long)__va(early_mapped),
+				pfn_pte(PFN_DOWN(early_mapped), PAGE_KERNEL));
+	mtpr(early_mapped >> HWPAGE_SHIFT, PR_SLR);
+	mtpr(0, PR_TBIA);
+}
+
+/* Called by paging_init() when its own table is in use */
+void __init free_early_memory(void)
+{
+	memblock_phys_free(__pa(EARLY_BOARD), EARLY_END - EARLY_BOARD);
+	memblock_phys_free(BOOT_SPT, early_mapped / HWPAGE_SIZE * sizeof(u32));
+}
+
 static void __init setup_memory(void)
 {
 	/* From paging_init() on, there is nothing after the end of memory. */
@@ -122,11 +143,12 @@ static void __init setup_memory(void)
 		panic("Not enough memory: %lu KB, and this kernel takes %lu KB",
 		      memory_size / SZ_1K, __pa(_end) / SZ_1K);
 
+	map_early_memory();
 	memblock_add(0, memory_size);
-	memblock_reserve(0, __pa(USER_PAGE) + PAGE_SIZE);
-	memblock_reserve(BOOT_SPT, BOOT_MAPPED / HWPAGE_SIZE * 4);
+	memblock_reserve(0, __pa(EARLY_END));
+	memblock_reserve(BOOT_SPT, early_mapped / HWPAGE_SIZE * sizeof(u32));
 	memblock_reserve(__pa(_text), _end - _text);
-	memblock_set_current_limit(min(memory_size, EARLY_LIMIT));
+	memblock_set_current_limit(min(memory_size, early_mapped));
 
 	if (IS_ENABLED(CONFIG_BLK_DEV_INITRD) && boot_params.initrd_size) {
 		if (boot_params.initrd_start > memory_size ||

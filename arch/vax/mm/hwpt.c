@@ -481,7 +481,10 @@ void __init paging_init(void)
 	entries = (addr + nr_windows * window_tables * HWPAGE_SIZE - PAGE_OFFSET) >>
 		  HWPAGE_SHIFT;
 
-	table = memblock_alloc_or_panic(entries * sizeof(u32), PAGE_SIZE);
+	table = memblock_alloc(entries * sizeof(u32), PAGE_SIZE);
+	if (!table)
+		panic("No room for %lu KB of page tables below %lu KB: is the initrd too large?",
+		      DIV_ROUND_UP(entries, 256), (unsigned long)memblock_get_current_limit() / SZ_1K);
 	for (i = 0; i < memory >> HWPAGE_SHIFT; i++)
 		table[i] = HWPTE_V | HWPTE_M | HWPTE_KW | i;
 	for (i = 0; i < HWPAGES_PER_PAGE; i++)
@@ -494,7 +497,7 @@ void __init paging_init(void)
 	spt = table;
 	board_map(vmalloc_end);
 	memblock_set_current_limit(memory);
-	memblock_phys_free(BOOT_SPT, BOOT_MAPPED / HWPAGE_SIZE * sizeof(u32));
+	free_early_memory();
 
 	windows = memblock_alloc_or_panic(nr_windows * sizeof(*windows), 4);
 	for (i = 0; i < nr_windows; i++) {
