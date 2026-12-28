@@ -58,8 +58,10 @@ struct uqssp {
 	/* uqssp_exec(): one at a time */
 	struct mutex		exec_lock;
 	struct completion	exec_done;
-	struct mscp_msg		*exec_msg;
+	struct mscp_msg		*exec_msg;	/* NULL when the command is over */
+	int			exec_err;	/* 0: with an answer */
 	u32			exec_ref;
+	struct mutex		stop_lock;	/* taken by who stops the controller */
 
 	/* found out by uqssp_start() */
 	unsigned int		model;
