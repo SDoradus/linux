@@ -453,6 +453,8 @@ early_param("vmalloc", parse_vmalloc);
  *	16 MB	128 KB		32 KB		4 *  9 KB	64 KB	1.6 %
  *	 8 MB	 64 KB		20 KB		4 *  5 KB	32 KB	1.7 %
  *
+ * With modules the vmalloc area has 4 MB more (32 KB of table), or 1/4 of memory.
+ *
  * A program can fill the vmalloc area, for example with socket filters, each of
  * which takes a page and an invalid one. There are too many ways to do it for
  * a limit, and an area that lasts longer than memory would need a table four
@@ -470,8 +472,11 @@ void __init paging_init(void)
 	p0_end = clamp(roundup_pow_of_two(memory), SZ_8M, SZ_128M) * 8;
 	nr_windows = clamp(memory / SZ_4M, 4, 16);
 	nr_tables = clamp(memory / SZ_128K, 64, 4096);
-	if (!vmalloc_size)
+	if (!vmalloc_size) {
 		vmalloc_size = max(memory / 16, SZ_1M);
+		if (IS_ENABLED(CONFIG_MODULES))
+			vmalloc_size += min(memory / 4, SZ_4M);
+	}
 	stacks = memory / (THREAD_SIZE * 8) * (THREAD_SIZE + PAGE_SIZE);
 
 	vmap_stack_start = PAGE_OFFSET + memory + SZ_64K;
