@@ -298,8 +298,9 @@ static inline bool kmem_cache_has_cpu_partial(struct kmem_cache *s)
 #else
 /*
  * Keep an empty slab if it is the only one on the list, which counts itself.
- * Otherwise a cache whose slabs happen to be full gets and frees one each time
- * somebody needs an object for a moment.
+ * Of slabs with one object two may stay: those come from outside of the list.
+ * Without that, a cache whose slabs happen to be full gets and frees one each
+ * time somebody needs an object for a moment.
  */
 #define MIN_PARTIAL 2
 #define MAX_PARTIAL 0
