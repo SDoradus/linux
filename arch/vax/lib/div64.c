@@ -30,8 +30,12 @@ uint32_t __div64_32(uint64_t *n, uint32_t base)
 		return r;
 	}
 
-	q_high = high / base;
-	rem = high % base;
+	q_high = 0;
+	rem = high;
+	if (high >= base) {
+		q_high = high / base;
+		rem = high % base;
+	}
 
 	half = ((uint64_t)rem << 32 | low) >> 1;
 	asm("ediv %2,%3,%0,%1" : "=&g" (q), "=&g" (rem)

@@ -89,14 +89,19 @@ static struct pcb pcb = {
 /* Write the entries for a page. They count physical pages of 512 bytes. */
 static __always_inline void set_entries(u32 *entry, u32 val)
 {
-	int i;
-
 	if (!val) {
 		memset(entry, 0, HWPAGES_PER_PAGE * sizeof(u32));
 		return;
 	}
-	for (i = 0; i < HWPAGES_PER_PAGE; i++)
-		*entry++ = val++;
+	BUILD_BUG_ON(HWPAGES_PER_PAGE != 8);
+	entry[0] = val;
+	entry[1] = val + 1;
+	entry[2] = val + 2;
+	entry[3] = val + 3;
+	entry[4] = val + 4;
+	entry[5] = val + 5;
+	entry[6] = val + 6;
+	entry[7] = val + 7;
 }
 
 static inline u32 page_frame(pte_t pte)
@@ -293,28 +298,43 @@ static __always_inline u32 user_entry(pte_t pte)
 	       ((pte_val(pte) & writable) == writable ? HWPTE_UW : HWPTE_UR);
 }
 
-static void fill(struct hwpt_window *w, unsigned long addr, pte_t *ptep, unsigned int nr)
+/* Up to the end of one hardware table. Returns the number of pages done. */
+static unsigned int fill_table(struct hwpt_window *w, unsigned long addr,
+			       pte_t *ptep, unsigned int nr)
 {
-	for (; nr; nr--, addr += PAGE_SIZE, ptep++) {
-		u32 val = user_entry(*ptep);
-		int slot = table_slot(addr);
-		u32 *table, *entry, old;
+	unsigned int n = min(nr, (TABLE_SPAN - addr % TABLE_SPAN) / PAGE_SIZE);
+	int slot = table_slot(addr);
+	pte_t *end = ptep + n;
+	u32 *entry;
 
-		if (slot < 0)
-			return;
-		table = find_table(w, slot);
-		if (!table) {
-			if (!val)
-				continue;
-			table = new_table(w, slot);
-		}
-		entry = &table[(addr >> HWPAGE_SHIFT) % TABLE_ENTRIES];
-		old = *entry;
+	if (slot < 0)
+		return n;
+	entry = find_table(w, slot);
+	if (!entry)
+		entry = new_table(w, slot);
+	entry += (addr >> HWPAGE_SHIFT) % TABLE_ENTRIES;
+
+	for (; ptep < end; ptep++, entry += HWPAGES_PER_PAGE, addr += PAGE_SIZE) {
+		u32 val = user_entry(*ptep);
+		u32 old = *entry;
+
 		if (old == val)
 			continue;
 		set_entries(entry, val);
 		if (old && w == loaded)
 			flush_page(addr);
+	}
+	return n;
+}
+
+static void fill(struct hwpt_window *w, unsigned long addr, pte_t *ptep, unsigned int nr)
+{
+	while (nr) {
+		unsigned int n = fill_table(w, addr, ptep, nr);
+
+		addr += n * PAGE_SIZE;
+		ptep += n;
+		nr -= n;
 	}
 }
 
