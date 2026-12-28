@@ -43,12 +43,16 @@ SYM_DATA_START(user_page_start)
 
 	/*
 	 * Instructions that this processor leaves to software: packed decimal,
-	 * EDITPC and CRC. It decodes them, pushes 12 longwords on the
-	 * program's stack, and comes here in the program's mode. There is no
-	 * emulation: do_syscall() turns this into a signal.
+	 * EDITPC, CRC and more. It decodes them, pushes 12 longwords on the
+	 * program's stack, and comes here in the program's mode. The kernel does
+	 * the rest, see left_to_software().
 	 */
 	.org	user_page_start + USER_PAGE_EMULATE - USER_PAGE
 	chmk	$SCB_EMULATE
+	halt
+	/* The same if "first part done" was set */
+	.org	user_page_start + USER_PAGE_RESUME - USER_PAGE
+	chmk	$SCB_EMULATE_FPD
 	halt
 
 	.org	user_page_start + USER_PAGE_TP - USER_PAGE

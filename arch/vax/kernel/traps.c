@@ -61,7 +61,7 @@ void __init trap_init_early(void)
 	scb[SCB_MEMERR / 4] = (unsigned long)exc_memory_error + ON_ISTACK;
 
 	scb[SCB_EMULATE / 4] = USER_PAGE_EMULATE;
-	scb[SCB_EMULATE_FPD / 4] = USER_PAGE_EMULATE;
+	scb[SCB_EMULATE_FPD / 4] = USER_PAGE_RESUME;
 
 	mtpr(__pa(SCB_VIRT), PR_SCBB);
 }
@@ -300,33 +300,55 @@ asmlinkage void noinstr do_trap(struct pt_regs *regs)
 /*
  * The program came to an instruction that is left to software; see
  * user_page.S. On its stack are the opcode, the address of the instruction,
- * and ten longwords more. Undo that, to have the signal where it belongs.
+ * and ten longwords more; if it is to be resumed, only the address and PSL.
+ * We never leave one half done.
  */
-static void not_emulated(struct pt_regs *regs)
+static void left_to_software(struct pt_regs *regs)
 {
+	bool resume = regs->param == SCB_EMULATE_FPD;
 	unsigned long pc;
 
-	if (regs->pc - USER_PAGE < PAGE_SIZE &&
-	    !get_user(pc, (unsigned long __user *)regs->sp + 1)) {
+	if (IS_ENABLED(CONFIG_VAX_EMULATE) && !resume) {
+		emulate_instruction(regs);
+		return;
+	}
+	/* Undo what the processor did, to have the signal where it belongs. */
+	if (!get_user(pc, (unsigned long __user *)regs->sp + !resume)) {
 		regs->pc = pc;
-		regs->sp += 12 * sizeof(unsigned long);
+		regs->sp += (resume ? 2 : 12) * sizeof(unsigned long);
 	}
 	force_sig_fault(SIGILL, ILL_ILLOPC, (void __user *)regs->pc);
+}
+
+static __always_inline bool from_emulation_vector(struct pt_regs *regs)
+{
+	return (regs->param == SCB_EMULATE || regs->param == SCB_EMULATE_FPD) &&
+	       regs->pc - USER_PAGE < PAGE_SIZE;
 }
 
 asmlinkage void noinstr do_syscall(struct pt_regs *regs)
 {
 	unsigned long nr = regs->code;
 
+	if (unlikely(regs->param) && from_emulation_vector(regs)) {
+		irqentry_enter_from_user_mode(regs);
+		instrumentation_begin();
+		local_irq_enable();
+		forget_syscall(regs);
+		left_to_software(regs);
+		local_irq_disable();
+		instrumentation_end();
+		irqentry_exit_to_user_mode(regs);
+		return;
+	}
+
 	regs->r[0] = -ENOSYS;
 	nr = syscall_enter_from_user_mode(regs, nr);
 
 	instrumentation_begin();
 	if (unlikely(regs->param)) {
-		/* Not a system call; see user_page.S for this one. */
+		/* Not a system call */
 		forget_syscall(regs);
-		if (regs->param == SCB_EMULATE)
-			not_emulated(regs);
 	} else if (likely(nr < NR_syscalls)) {
 		regs->r[0] = sys_call_table[nr](regs->r[1], regs->r[2], regs->r[3],
 						regs->r[4], regs->r[5], regs->r[6]);

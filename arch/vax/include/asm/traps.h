@@ -35,6 +35,9 @@ asmlinkage void return_to_user(struct pt_regs *regs);
 
 void show_call_trace(struct task_struct *task, struct pt_regs *regs, const char *loglvl);
 
+/* emulate.c */
+void emulate_instruction(struct pt_regs *regs);
+
 /* board.c */
 void board_show_errors(void);
 void board_clear_errors(void);

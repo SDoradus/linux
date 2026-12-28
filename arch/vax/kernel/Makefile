@@ -7,4 +7,5 @@ obj-y	:= head.o entry.o user_page.o \
 	   stacktrace.o sys_vax.o syscall_table.o time.o traps.o
 
 obj-$(CONFIG_EARLY_PRINTK)	+= early_printk.o
+obj-$(CONFIG_VAX_EMULATE)	+= emulate.o
 obj-$(CONFIG_MODULES)		+= module.o

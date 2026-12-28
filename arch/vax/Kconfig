@@ -75,6 +75,17 @@ config KA655
 	  The KA655 processor board of the MicroVAX 3800 and 3900, with its
 	  CVAX processor, SSC and CQBIC chips. It is the only one supported.
 
+config VAX_EMULATE
+	bool "Emulate the instructions that MicroVAXes leave to software"
+	default y
+	help
+	  The larger VAXes calculate with packed decimal numbers, edit them
+	  into text, and have the instructions CRC, MATCHC, MOVTC and MOVTUC.
+	  The CVAX leaves these to the operating system. The GNU compiler does
+	  not use them, but programs in assembler or COBOL may.
+
+	  Without this, such a program gets SIGILL. If unsure, say Y.
+
 config VAX_YEAR
 	int "The year that it is"
 	default 2026
