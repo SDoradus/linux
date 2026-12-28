@@ -465,7 +465,7 @@ void __init paging_init(void)
 {
 	unsigned long memory = PAGE_ALIGN_DOWN(memblock_end_of_DRAM());
 	unsigned long max_zone_pfn[MAX_NR_ZONES] = { 0 };
-	unsigned long window_tables, addr, entries, stacks;
+	unsigned long window_tables, addr, entries, stacks, most;
 	unsigned int i;
 	u32 *table;
 
@@ -478,12 +478,21 @@ void __init paging_init(void)
 			vmalloc_size += min(memory / 4, SZ_4M);
 	}
 	stacks = memory / (THREAD_SIZE * 8) * (THREAD_SIZE + PAGE_SIZE);
+	window_tables = (p0_end >> TABLE_SHIFT) + P1_TABLES;
+
+	/* The processor's limit for system space */
+	most = SZ_1G - memory - SZ_64K - stacks - BOARD_PAGES * PAGE_SIZE -
+	       PAGE_ALIGN(nr_windows * window_tables * HWPAGE_SIZE);
+	if (vmalloc_size > most) {
+		pr_warn("vmalloc=%luK is too much, %luK is possible\n",
+			vmalloc_size / SZ_1K, most / SZ_1K);
+		vmalloc_size = most;
+	}
 
 	vmap_stack_start = PAGE_OFFSET + memory + SZ_64K;
 	vmalloc_start = vmap_stack_start + stacks;
 	vmalloc_end = vmalloc_start + PAGE_ALIGN(vmalloc_size);
 	addr = vmalloc_end + BOARD_PAGES * PAGE_SIZE;
-	window_tables = (p0_end >> TABLE_SHIFT) + P1_TABLES;
 	entries = (addr + nr_windows * window_tables * HWPAGE_SIZE - PAGE_OFFSET) >>
 		  HWPAGE_SHIFT;
 
