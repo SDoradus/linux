@@ -805,30 +805,66 @@ static void edit(struct emulation *e, const u32 *op)
 static void execute(struct emulation *e, u32 opcode, const u32 *op)
 {
 	switch (opcode) {
-	case 0x08: packed_to_separate(e, op); break;			/* CVTPS */
-	case 0x09: separate_to_packed(e, op); break;			/* CVTSP */
-	case 0x0b: crc(e, op); return;
-	case 0x20:							/* ADDP4 */
-	case 0x22: add_packed(e, op, opcode & 2, op[2], op[3]); break;	/* SUBP4 */
-	case 0x21:							/* ADDP6 */
-	case 0x23:							/* SUBP6 */
+	case 0x08:	/* CVTPS */
+		packed_to_separate(e, op);
+		break;
+	case 0x09:	/* CVTSP */
+		separate_to_packed(e, op);
+		break;
+	case 0x0b:	/* CRC */
+		crc(e, op);
+		return;
+	case 0x20:	/* ADDP4 */
+	case 0x22:	/* SUBP4 */
+		add_packed(e, op, opcode & 2, op[2], op[3]);
+		break;
+	case 0x21:	/* ADDP6 */
+	case 0x23:	/* SUBP6 */
 		add_packed(e, op, opcode & 2, op[4], op[5]);
 		leave_third(e, op[5]);
 		break;
-	case 0x24: packed_to_trailing(e, op); break;			/* CVTPT */
-	case 0x25: multiply_packed(e, op); break;			/* MULP */
-	case 0x26: trailing_to_packed(e, op); break;			/* CVTTP */
-	case 0x27: divide_packed(e, op); break;				/* DIVP */
-	case 0x2e: move_translated(e, op); return;			/* MOVTC */
-	case 0x2f: move_translated_until(e, op); return;		/* MOVTUC */
-	case 0x34: move_packed(e, op); break;				/* MOVP */
-	case 0x35: compare_packed(e, op[0], op[1], op[0], op[2]); return; /* CMPP3 */
-	case 0x36: packed_to_long(e, op); return;			/* CVTPL */
-	case 0x37: compare_packed(e, op[0], op[1], op[2], op[3]); return; /* CMPP4 */
-	case 0x38: edit(e, op); break;					/* EDITPC */
-	case 0x39: match(e, op); return;				/* MATCHC */
-	case 0xf8: shift_packed(e, op); break;				/* ASHP */
-	case 0xf9: long_to_packed(e, op); break;			/* CVTLP */
+	case 0x24:	/* CVTPT */
+		packed_to_trailing(e, op);
+		break;
+	case 0x25:	/* MULP */
+		multiply_packed(e, op);
+		break;
+	case 0x26:	/* CVTTP */
+		trailing_to_packed(e, op);
+		break;
+	case 0x27:	/* DIVP */
+		divide_packed(e, op);
+		break;
+	case 0x2e:	/* MOVTC */
+		move_translated(e, op);
+		return;
+	case 0x2f:	/* MOVTUC */
+		move_translated_until(e, op);
+		return;
+	case 0x34:	/* MOVP */
+		move_packed(e, op);
+		break;
+	case 0x35:	/* CMPP3 */
+		compare_packed(e, op[0], op[1], op[0], op[2]);
+		return;
+	case 0x36:	/* CVTPL */
+		packed_to_long(e, op);
+		return;
+	case 0x37:	/* CMPP4 */
+		compare_packed(e, op[0], op[1], op[2], op[3]);
+		return;
+	case 0x38:	/* EDITPC */
+		edit(e, op);
+		break;
+	case 0x39:	/* MATCHC */
+		match(e, op);
+		return;
+	case 0xf8:	/* ASHP */
+		shift_packed(e, op);
+		break;
+	case 0xf9:	/* CVTLP */
+		long_to_packed(e, op);
+		break;
 	default:
 		fail(e, SIGILL, ILL_ILLOPC, 0);
 		return;
