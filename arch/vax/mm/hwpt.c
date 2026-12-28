@@ -53,6 +53,7 @@ unsigned long p0_end __ro_after_init;
 unsigned long vmap_stack_start __ro_after_init;
 unsigned long vmalloc_start __ro_after_init;
 unsigned long vmalloc_end __ro_after_init;
+EXPORT_SYMBOL(vmap_stack_start);
 EXPORT_SYMBOL(vmalloc_start);
 EXPORT_SYMBOL(vmalloc_end);
 
