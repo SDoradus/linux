@@ -25,7 +25,7 @@ SECTIONS
 	}
 	.text : AT(ADDR(.text) - LOAD_OFFSET) {
 		_stext = .;
-		*(.entry.text)
+		KEEP(*(.entry.text))
 		IRQENTRY_TEXT
 		SOFTIRQENTRY_TEXT
 		TEXT_TEXT
