@@ -529,15 +529,17 @@ static int mscp_add_unit(struct mscp *ctlr, unsigned int number,
 	list_add_tail(&unit->list, &ctlr->units);
 	mutex_unlock(&ctlr->lock);
 	err = device_add_disk(ctlr->port.dev, disk, NULL);
-	mutex_lock(&ctlr->lock);
-	if (!err) {
-		/*
-		 * The block layer reads ahead twice the largest request, 256 KB.
-		 * That is no faster, and throws more out of a small memory.
-		 */
+	/*
+	 * The block layer reads ahead twice the largest request, 256 KB. That is
+	 * no faster, and throws more out of a small memory. Do it before the lock
+	 * is taken, and only if the value is still that one: programs know of the
+	 * disk by now, and may set their own.
+	 */
+	if (!err && disk->bdi->ra_pages == 2 * disk->bdi->io_pages)
 		WRITE_ONCE(disk->bdi->ra_pages, VM_READAHEAD_PAGES);
+	mutex_lock(&ctlr->lock);
+	if (!err)
 		return 0;
-	}
 
 	list_del(&unit->list);
 	mutex_unlock(&ctlr->lock);
