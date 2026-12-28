@@ -6,15 +6,10 @@
 #include <asm/stacktrace.h>
 #include <asm/user_page.h>
 
-/*
- * A program that was interrupted inside cmpxchg32 in the user page starts it
- * again: another thread or a signal handler may have changed the value.
- */
 static __always_inline void arch_exit_to_user_mode_prepare(struct pt_regs *regs,
 							   unsigned long ti_work)
 {
-	if (inside_user_cmpxchg(regs))
-		regs->pc = USER_PAGE_CMPXCHG;
+	restart_user_cmpxchg(regs);
 }
 #define arch_exit_to_user_mode_prepare arch_exit_to_user_mode_prepare
 
