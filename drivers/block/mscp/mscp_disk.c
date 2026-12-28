@@ -18,11 +18,13 @@
  * - The controller reports an error of its own or does not answer: a worker
  *   initialises it, and all requests are repeated.
  */
+#include <linux/backing-dev.h>
 #include <linux/blk-mq.h>
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/idr.h>
 #include <linux/module.h>
+#include <linux/pagemap.h>
 #include <linux/scatterlist.h>
 #include <linux/string_helpers.h>
 #include <linux/vmalloc.h>
@@ -528,8 +530,14 @@ static int mscp_add_unit(struct mscp *ctlr, unsigned int number,
 	mutex_unlock(&ctlr->lock);
 	err = device_add_disk(ctlr->port.dev, disk, NULL);
 	mutex_lock(&ctlr->lock);
-	if (!err)
+	if (!err) {
+		/*
+		 * The block layer reads ahead twice the largest request, 256 KB.
+		 * That is no faster, and throws more out of a small memory.
+		 */
+		WRITE_ONCE(disk->bdi->ra_pages, VM_READAHEAD_PAGES);
 		return 0;
+	}
 
 	list_del(&unit->list);
 	mutex_unlock(&ctlr->lock);
