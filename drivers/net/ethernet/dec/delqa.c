@@ -128,7 +128,7 @@ struct delqa {
 	unsigned int		rx_next;
 
 	spinlock_t		lock;		/* the send list, and csr */
-	u16			csr;		/* without bits that act */
+	u16			csr;		/* without bits that act; 0: stopped */
 	unsigned int		tx_head;	/* next to fill */
 	unsigned int		tx_tail;	/* next to be done */
 	bool			setup_busy;	/* one is in the list */
@@ -305,8 +305,13 @@ static void delqa_set_rx_mode(struct net_device *ndev)
 {
 	struct delqa *priv = netdev_priv(ndev);
 
+	/*
+	 * IPv6 calls this without the RTNL, also while delqa_close() is at work.
+	 * delqa_start() queues a setup frame anyway.
+	 */
 	spin_lock_bh(&priv->lock);
-	delqa_setup(priv);
+	if (priv->csr)
+		delqa_setup(priv);
 	spin_unlock_bh(&priv->lock);
 }
 
@@ -571,9 +576,14 @@ static void delqa_start(struct delqa *priv)
 
 static void delqa_stop(struct delqa *priv)
 {
-	netif_tx_disable(priv->ndev);
 	timer_delete_sync(&priv->timer);
 	napi_disable(&priv->napi);
+	/* Not before, as delqa_tx_done() wakes the queue. */
+	netif_tx_disable(priv->ndev);
+
+	spin_lock_bh(&priv->lock);
+	priv->csr = 0;
+	spin_unlock_bh(&priv->lock);
 	delqa_reset(priv);
 }
 
