@@ -423,8 +423,8 @@ void __init paging_init(void)
 	unsigned int i;
 	u32 *table;
 
-	p0_end = clamp(roundup_pow_of_two(memory) * 8, SZ_64M, SZ_1G);
-	nr_windows = clamp(memory / SZ_4M, 4, 32);
+	p0_end = clamp(roundup_pow_of_two(memory), SZ_8M, SZ_128M) * 8;
+	nr_windows = clamp(memory / SZ_4M, 4, 16);
 	nr_tables = clamp(memory / SZ_128K, 64, 4096);
 	if (!vmalloc_size)
 		vmalloc_size = max(memory / 4, SZ_8M);

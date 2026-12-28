@@ -43,6 +43,17 @@ static bool __init memory_answers(unsigned long phys)
 	return !vax_probe_readl((void __iomem *)EARLY_PROBE, &v);
 }
 
+/* mem=SIZE: use only that much */
+static int __init parse_mem(char *arg)
+{
+	unsigned long size = PAGE_ALIGN_DOWN(memparse(arg, NULL));
+
+	if (size && size < memory_size)
+		memory_size = size;
+	return 0;
+}
+early_param("mem", parse_mem);
+
 /* Called by head.S. There are no vectors yet, nor a console. */
 void __init vax_early_init(unsigned long rpb_phys)
 {
