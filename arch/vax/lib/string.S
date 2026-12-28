@@ -17,7 +17,6 @@
  */
 	.text
 PROC(memcpy, 0x01c0)
-SYM_INNER_LABEL(memcpy_body, SYM_L_LOCAL)
 	movl	12(%ap),%r6
 	cmpl	%r6,$CHUNK
 	bgtru	1f

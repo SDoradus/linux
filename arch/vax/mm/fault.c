@@ -28,16 +28,18 @@ static void bad_kernel_access(struct pt_regs *regs, unsigned long addr)
 	die(addr < PAGE_SIZE ? "Null pointer" : "Bad address", regs, regs->code);
 }
 
-static void user_fault(struct pt_regs *regs, unsigned long addr)
+static void fault(struct pt_regs *regs, unsigned long addr)
 {
 	unsigned int flags = FAULT_FLAG_DEFAULT;
 	struct mm_struct *mm = current->mm;
 	struct vm_area_struct *vma;
 	int si_code = SEGV_MAPERR;
-	vm_fault_t fault;
+	vm_fault_t ret;
 
 	/* The page table windows do not reach what is between P0 and P1. */
-	if (addr >= p0_end && addr < P1_START)
+	if (addr >= TASK_SIZE || (addr >= p0_end && addr < P1_START))
+		goto bad;
+	if (faulthandler_disabled() || !mm)
 		goto bad;
 
 	perf_sw_event(PERF_COUNT_SW_PAGE_FAULTS, 1, regs, addr);
@@ -57,30 +59,30 @@ retry:
 		goto bad;
 	}
 
-	fault = handle_mm_fault(vma, addr, flags, regs);
+	ret = handle_mm_fault(vma, addr, flags, regs);
 
-	if (fault_signal_pending(fault, regs)) {
+	if (fault_signal_pending(ret, regs)) {
 		if (!user_mode(regs))
 			bad_kernel_access(regs, addr);
 		return;
 	}
-	if (fault & VM_FAULT_COMPLETED)
+	if (ret & VM_FAULT_COMPLETED)
 		return;
-	if (fault & VM_FAULT_RETRY) {
+	if (ret & VM_FAULT_RETRY) {
 		flags |= FAULT_FLAG_TRIED;
 		goto retry;
 	}
 	mmap_read_unlock(mm);
 
-	if (likely(!(fault & VM_FAULT_ERROR)))
+	if (likely(!(ret & VM_FAULT_ERROR)))
 		return;
 	if (!user_mode(regs)) {
 		bad_kernel_access(regs, addr);
 		return;
 	}
-	if (fault & VM_FAULT_OOM)
+	if (ret & VM_FAULT_OOM)
 		pagefault_out_of_memory();
-	else if (fault & (VM_FAULT_SIGBUS | VM_FAULT_HWPOISON))
+	else if (ret & (VM_FAULT_SIGBUS | VM_FAULT_HWPOISON))
 		force_sig_fault(SIGBUS, BUS_ADRERR, (void __user *)addr);
 	else
 		force_sig_fault(SIGSEGV, SEGV_ACCERR, (void __user *)addr);
@@ -100,19 +102,11 @@ asmlinkage void noinstr do_page_fault(struct pt_regs *regs)
 	struct mm_struct *mm = current->mm;
 
 	instrumentation_begin();
-	if (addr >= TASK_SIZE || !mm) {
-		if (user_mode(regs))
-			force_sig_fault(SIGSEGV, SEGV_MAPERR, (void __user *)addr);
-		else
-			bad_kernel_access(regs, addr);
-	} else if (hwpt_fault(mm, addr, regs->code & FAULT_WRITE)) {
-		/* That was all. */
-	} else if (faulthandler_disabled()) {
-		bad_kernel_access(regs, addr);
-	} else {
+	if (addr >= TASK_SIZE || !mm ||
+	    !hwpt_fault(mm, addr, regs->code & FAULT_WRITE)) {
 		if (!regs_irqs_disabled(regs))
 			local_irq_enable();
-		user_fault(regs, addr);
+		fault(regs, addr);
 		local_irq_disable();
 	}
 	instrumentation_end();

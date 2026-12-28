@@ -283,13 +283,13 @@ asmlinkage void noinstr do_trap(struct pt_regs *regs)
 	irqentry_state_t state = irqentry_enter(regs);
 
 	instrumentation_begin();
-	if (user_mode(regs)) {
+	if (!regs_irqs_disabled(regs))
 		local_irq_enable();
+	if (user_mode(regs))
 		trap_user(regs);
-		local_irq_disable();
-	} else {
+	else
 		trap_kernel(regs);
-	}
+	local_irq_disable();
 	instrumentation_end();
 
 	irqentry_exit(regs, state);

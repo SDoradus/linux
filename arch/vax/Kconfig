@@ -3,6 +3,7 @@ config VAX
 	def_bool y
 	select ARCH_HAS_DMA_OPS
 	select ARCH_HAS_PTE_SPECIAL
+	select ARCH_HAS_STRICT_KERNEL_RWX
 	select ARCH_NO_PREEMPT
 	select ARCH_STACKWALK
 	select BUILDTIME_TABLE_SORT

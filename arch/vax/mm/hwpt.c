@@ -114,6 +114,21 @@ void system_page_set(unsigned long addr, pte_t pte)
 	set_entries(&spt[(addr - PAGE_OFFSET) >> HWPAGE_SHIFT], val);
 }
 
+#ifdef CONFIG_STRICT_KERNEL_RWX
+/* The kernel's text and constants */
+void mark_rodata_ro(void)
+{
+	unsigned long addr;
+
+	for (addr = (unsigned long)_text; addr < (unsigned long)__end_rodata;
+	     addr += PAGE_SIZE)
+		system_page_set(addr, pfn_pte(PFN_DOWN(__pa(addr)), PAGE_KERNEL_RO));
+	mtpr(0, PR_TBIA);
+}
+#endif
+
+/* ---- the translation buffer ---- */
+
 static void flush_page(unsigned long addr)
 {
 	int i;
