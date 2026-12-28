@@ -13,7 +13,8 @@
  * - A unit is no longer online: the drive was stopped, the disk was changed, or
  *   the controller has had a reset. A worker brings it online again, and then
  *   the requests are repeated. Not so if the disk can be removed: it may be
- *   another one now.
+ *   another one now, and what belongs to the old one must not go there. All
+ *   requests fail until everybody who had the disk open has closed it.
  * - The controller reports an error of its own or does not answer: a worker
  *   initialises it, and all requests are repeated.
  */
@@ -37,7 +38,7 @@
 #define MSCP_START_TRIES	6
 
 /* How often to look after a command that takes long */
-#define MSCP_POLL_SECONDS	5
+#define MSCP_POLL_SECONDS	2
 
 /* Spinning up a big disk takes a while. */
 #define MSCP_ONLINE_TIMEOUT	(120 * HZ)
@@ -64,6 +65,8 @@ struct mscp_unit {
 	int			id;
 	unsigned long		flags;
 #define UNIT_LOST	0	/* online_work is to run, the queue is stopped */
+#define UNIT_DOOR	1	/* the disk may be another one, whatever it says */
+#define UNIT_STALE	2	/* changed while it was open */
 	bool			online;		/* requests are welcome */
 	bool			removable;
 	int			error;		/* why it is not online */
@@ -129,8 +132,10 @@ static bool mscp_online(struct mscp_unit *unit)
 	size = le32_to_cpu(msg.info.disk.size);
 	serial = le32_to_cpu(msg.info.disk.serial);
 
+	/* Floppy disks have no serial number. */
 	changed = get_capacity(disk) &&
-		  (get_capacity(disk) != size || unit->serial != serial);
+		  (get_capacity(disk) != size || unit->serial != serial ||
+		   test_bit(UNIT_DOOR, &unit->flags));
 	unit->removable = flags & MSCP_UF_REMOVABLE;
 	unit->serial = serial;
 	set_disk_ro(disk, (flags & MSCP_UF_WP) ||
@@ -149,6 +154,9 @@ static void mscp_online_work(struct work_struct *work)
 	mutex_lock(&ctlr->lock);
 	changed = mscp_online(unit);
 	unit->online = !unit->error && !changed;
+	if (changed && disk_openers(unit->disk))
+		set_bit(UNIT_STALE, &unit->flags);
+	clear_bit(UNIT_DOOR, &unit->flags);
 	clear_bit(UNIT_LOST, &unit->flags);
 	mutex_unlock(&ctlr->lock);
 	blk_mq_unquiesce_queue(unit->disk->queue);
@@ -172,6 +180,11 @@ static void mscp_unit_lost(struct mscp_unit *unit)
 static int mscp_open(struct gendisk *disk, blk_mode_t mode)
 {
 	struct mscp_unit *unit = disk->private_data;
+
+	if (!disk_openers(disk))
+		clear_bit(UNIT_STALE, &unit->flags);
+	if (test_bit(UNIT_STALE, &unit->flags))
+		return -ENOMEDIUM;
 
 	/* The controller does not always notice that there is a disk now. */
 	if (!unit->online) {
@@ -246,7 +259,8 @@ static blk_status_t mscp_queue_rq(struct blk_mq_hw_ctx *hctx,
 	default:
 		return BLK_STS_NOTSUPP;
 	}
-	if (!unit->online && !test_bit(UNIT_LOST, &unit->flags))
+	if (test_bit(UNIT_STALE, &unit->flags) ||
+	    (!unit->online && !test_bit(UNIT_LOST, &unit->flags)))
 		return BLK_STS_OFFLINE;
 
 	err = mscp_map(ctlr, rq);
@@ -333,6 +347,8 @@ static blk_status_t mscp_status(struct request *rq)
 
 	case MSCP_ST_OFFLINE:
 	case MSCP_ST_AVAILABLE:
+		if (unit->removable)
+			set_bit(UNIT_DOOR, &unit->flags);
 		mscp_unit_lost(unit);
 		req->again = !unit->removable;
 		return BLK_STS_OFFLINE;
@@ -539,10 +555,13 @@ static void mscp_scan(struct mscp *ctlr)
 		number = le16_to_cpu(msg.unit);
 		status = le16_to_cpu(msg.status);
 		unit = mscp_find_unit(ctlr, number);
-		if (!unit)
+		if (!unit) {
 			mscp_add_unit(ctlr, number, &msg);
-		else if ((status & MSCP_ST_MASK) == MSCP_ST_AVAILABLE)
+		} else if ((status & MSCP_ST_MASK) == MSCP_ST_AVAILABLE) {
+			if (unit->removable)
+				set_bit(UNIT_DOOR, &unit->flags);
 			mscp_unit_lost(unit);
+		}
 	}
 	mutex_unlock(&ctlr->lock);
 }
