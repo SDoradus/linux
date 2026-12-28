@@ -600,14 +600,27 @@ static void delqa_tx_timeout(struct net_device *ndev, unsigned int txqueue)
 	schedule_work(&priv->reset_work);
 }
 
+static void delqa_free_rings(struct delqa *priv)
+{
+	dma_free_coherent(&priv->qdev->dev, sizeof(*priv->rings), priv->rings,
+			  priv->rings_dma);
+	priv->rings = NULL;
+}
+
 static int delqa_open(struct net_device *ndev)
 {
 	struct delqa *priv = netdev_priv(ndev);
 	int err;
 
+	priv->rings = dma_alloc_coherent(&priv->qdev->dev, sizeof(*priv->rings),
+					 &priv->rings_dma, GFP_KERNEL);
+	if (!priv->rings)
+		return -ENOMEM;
 	err = request_irq(ndev->irq, delqa_interrupt, 0, ndev->name, priv);
-	if (err)
+	if (err) {
+		delqa_free_rings(priv);
 		return err;
+	}
 	delqa_start(priv);
 	if (!(readw(priv->regs + DELQA_CSR) & CSR_OK))
 		netdev_warn(ndev, "the transceiver has no power\n");
@@ -620,6 +633,7 @@ static int delqa_close(struct net_device *ndev)
 
 	delqa_stop(priv);
 	free_irq(ndev->irq, priv);
+	delqa_free_rings(priv);
 	return 0;
 }
 
@@ -666,12 +680,6 @@ static int delqa_probe(struct qbus_device *qdev)
 	spin_lock_init(&priv->lock);
 	timer_setup(&priv->timer, delqa_timer, 0);
 	INIT_WORK(&priv->reset_work, delqa_reset_work);
-
-	/* At boot there still is a piece of memory of this size. */
-	priv->rings = dmam_alloc_coherent(&qdev->dev, sizeof(*priv->rings),
-					  &priv->rings_dma, GFP_KERNEL);
-	if (!priv->rings)
-		return -ENOMEM;
 
 	delqa_reset(priv);
 	var = readw(priv->regs + DELQA_VAR);
