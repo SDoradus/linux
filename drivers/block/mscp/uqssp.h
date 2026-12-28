@@ -81,6 +81,8 @@ void uqssp_cmd_end(struct uqssp *port, unsigned long flags, bool kick);
 void uqssp_kick(struct uqssp *port);
 
 int uqssp_exec(struct uqssp *port, struct mscp_msg *msg, unsigned long timeout);
+bool uqssp_next_unit(struct uqssp *port, unsigned int number,
+		     struct mscp_msg *msg);
 bool uqssp_poll(struct uqssp *port);
 
 #endif /* _UQSSP_H */

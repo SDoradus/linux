@@ -36,7 +36,6 @@
 
 /* Spinning up a big disk takes a while. */
 #define MSCP_ONLINE_TIMEOUT	(120 * HZ)
-#define MSCP_IMMEDIATE_TIMEOUT	(30 * HZ)
 
 struct mscp {
 	struct uqssp		port;
@@ -519,33 +518,20 @@ static struct mscp_unit *mscp_find_unit(struct mscp *ctlr, unsigned int number)
 /* Asks for all units, adds new ones, and brings online what is available. */
 static void mscp_scan(struct mscp *ctlr)
 {
-	unsigned int number = 0, status;
+	unsigned int number, status;
 	struct mscp_unit *unit;
 	struct mscp_msg msg;
 
 	mutex_lock(&ctlr->lock);
-	while (!READ_ONCE(ctlr->dying)) {
-		memset(&msg, 0, sizeof(msg));
-		msg.opcode = MSCP_OP_GET_UNIT;
-		msg.modifiers = cpu_to_le16(MSCP_MD_NEXT_UNIT);
-		msg.unit = cpu_to_le16(number);
-		if (uqssp_exec(&ctlr->port, &msg, MSCP_IMMEDIATE_TIMEOUT))
-			break;
-
-		/* After the last unit comes unit 0, which need not exist. */
-		if (le16_to_cpu(msg.unit) < number)
-			break;
+	for (number = 0; !READ_ONCE(ctlr->dying) &&
+	     uqssp_next_unit(&ctlr->port, number, &msg); number++) {
 		number = le16_to_cpu(msg.unit);
 		status = le16_to_cpu(msg.status);
 		unit = mscp_find_unit(ctlr, number);
-		if (unit) {
-			if ((status & MSCP_ST_MASK) == MSCP_ST_AVAILABLE)
-				mscp_unit_lost(unit);
-		} else if (status != MSCP_ST_UNKNOWN_UNIT) {
+		if (!unit)
 			mscp_add_unit(ctlr, number, &msg);
-		}
-		if (++number > 0xffff)
-			break;
+		else if ((status & MSCP_ST_MASK) == MSCP_ST_AVAILABLE)
+			mscp_unit_lost(unit);
 	}
 	mutex_unlock(&ctlr->lock);
 }

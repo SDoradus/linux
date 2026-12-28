@@ -193,6 +193,7 @@ static_assert(offsetof(struct mscp_msg, pos.position) == 28);
 /* With subcode */
 #define MSCP_ST_UNKNOWN_UNIT	0x0003
 #define MSCP_ST_NO_VOLUME	0x0023
+#define MSCP_ST_ALREADY		0x0100	/* ONLINE: it was already */
 #define MSCP_ST_READ_ONLY_VOL	0x1000	/* ONLINE succeeded */
 #define MSCP_ST_LONG_GAP	0x0008	/* tape: nothing recorded */
 

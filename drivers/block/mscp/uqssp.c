@@ -271,6 +271,31 @@ out:
 }
 EXPORT_SYMBOL_GPL(uqssp_exec);
 
+/**
+ * uqssp_next_unit - find the units of a controller
+ * @port: the port
+ * @number: the lowest unit number that is of interest
+ * @msg: returns the answer to GET UNIT STATUS
+ *
+ * Returns false if there are no more units.
+ */
+bool uqssp_next_unit(struct uqssp *port, unsigned int number,
+		     struct mscp_msg *msg)
+{
+	if (number > U16_MAX)
+		return false;
+	memset(msg, 0, sizeof(*msg));
+	msg->opcode = MSCP_OP_GET_UNIT;
+	msg->modifiers = cpu_to_le16(MSCP_MD_NEXT_UNIT);
+	msg->unit = cpu_to_le16(number);
+	if (uqssp_exec(port, msg, 30 * HZ))
+		return false;
+	/* After the last unit comes unit 0, which need not exist. */
+	return le16_to_cpu(msg->unit) >= number &&
+	       le16_to_cpu(msg->status) != MSCP_ST_UNKNOWN_UNIT;
+}
+EXPORT_SYMBOL_GPL(uqssp_next_unit);
+
 /* ---- responses ---- */
 
 static void uqssp_error_log(struct uqssp *port, const struct uqssp_rsp *rsp)
