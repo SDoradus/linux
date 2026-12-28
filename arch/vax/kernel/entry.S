@@ -6,6 +6,7 @@
  * parameters for some exceptions. The code here completes that to a struct
  * pt_regs, with interrupts off, and calls C.
  */
+#include <linux/export.h>
 #include <linux/linkage.h>
 #include <asm/asm-offsets.h>
 #include <asm/setup.h>
@@ -197,3 +198,4 @@ PROC(flush_icache_range, 0)
 	rei
 1:	ret
 SYM_FUNC_END(flush_icache_range)
+EXPORT_SYMBOL(flush_icache_range)
