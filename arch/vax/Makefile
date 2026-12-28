@@ -7,9 +7,6 @@ CROSS_COMPILE := $(call cc-cross-prefix, vax-linux-musl- vax-linux-gnu- vax-linu
 endif
 
 KBUILD_CFLAGS	+= -fno-pic -pipe
-# Older versions of the port combine a volatile access with a shift or a mask
-# into an access to a byte, which device registers do not like.
-KBUILD_CFLAGS	+= $(call cc-option,-fno-fuse-ops-with-volatile-access)
 ifdef CONFIG_CC_OPTIMIZE_FOR_SIZE
 # Calls are slow and -Os inlines next to nothing: 6 % more text, but fork is
 # 15 % faster, and page faults and context switches 12 %.
