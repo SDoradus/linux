@@ -38,7 +38,7 @@ static int genregs_set(struct task_struct *target, const struct user_regset *reg
 	if (u.orig_r0 == -1)
 		forget_syscall(regs);
 	else
-		resume_syscall(regs, u.orig_r0);
+		syscall_set_nr(target, regs, u.orig_r0);
 	return 0;
 }
 
