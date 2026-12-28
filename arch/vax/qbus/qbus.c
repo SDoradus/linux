@@ -46,6 +46,7 @@ static const struct qbus_board boards[] __initconst = {
 	{ "delqa", 017774440, 16, 14,    0, 1 },
 	{ "delqa", 017774460, 16, 14,    0, 1 },
 	{ "dzq",   017760100,  8,  0, 0300, 2 },
+	{ "dzq",   017760110,  8,  0, 0310, 2 },
 };
 
 static void __iomem *iopage;
