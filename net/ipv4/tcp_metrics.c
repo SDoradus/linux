@@ -1044,7 +1044,9 @@ static void __init tcp_metrics_hash_alloc(void)
 	size_t size;
 
 	if (!slots) {
-		if (totalram_pages() >= 128 * 1024)
+		if (IS_ENABLED(CONFIG_BASE_SMALL))
+			slots = 512;
+		else if (totalram_pages() >= 128 * 1024)
 			slots = 16 * 1024;
 		else
 			slots = 8 * 1024;
