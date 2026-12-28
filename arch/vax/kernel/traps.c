@@ -114,6 +114,8 @@ void show_regs(struct pt_regs *regs)
 	printk(KERN_DEFAULT "ap  %08lx fp %08lx sp %08lx\n",
 	       regs->ap, regs->fp, regs_sp(regs));
 	show_code(regs);
+	if (!user_mode(regs))
+		show_call_trace(NULL, regs, KERN_DEFAULT);
 }
 
 void __noreturn die(const char *what, struct pt_regs *regs, long code)
@@ -125,8 +127,6 @@ void __noreturn die(const char *what, struct pt_regs *regs, long code)
 	bust_spinlocks(1);
 	pr_emerg("%s: %04lx [#%d]\n", what, code, ++count);
 	show_regs(regs);
-	if (!user_mode(regs))
-		show_call_trace(NULL, regs, KERN_EMERG);
 	notify_die(DIE_OOPS, what, regs, code, regs->vector, SIGSEGV);
 	bust_spinlocks(0);
 	add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
