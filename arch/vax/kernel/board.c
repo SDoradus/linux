@@ -5,7 +5,6 @@
 #include <linux/delay.h>
 #include <linux/export.h>
 #include <linux/init.h>
-#include <linux/pm.h>
 #include <linux/printk.h>
 #include <linux/reboot.h>
 #include <asm/ka655.h>
@@ -126,11 +125,20 @@ void machine_halt(void)
 	console_halt(CPMBX_HALT);
 }
 
+/* There is no switch that software can reach. */
+static void board_power_off(void)
+{
+	console_halt(CPMBX_HALT);
+}
+
 void machine_power_off(void)
 {
 	do_kernel_power_off();
 	console_halt(CPMBX_HALT);
 }
 
-void (*pm_power_off)(void);
-EXPORT_SYMBOL(pm_power_off);
+static int __init power_off_init(void)
+{
+	return register_platform_power_off(board_power_off);
+}
+arch_initcall(power_off_init);
