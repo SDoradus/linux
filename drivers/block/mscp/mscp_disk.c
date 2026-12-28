@@ -18,6 +18,7 @@
  *   initialises it, and all requests are repeated.
  */
 #include <linux/blk-mq.h>
+#include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/idr.h>
 #include <linux/module.h>
@@ -33,6 +34,10 @@
 #define MSCP_MAX_SEGMENTS	(MSCP_MAX_SECTORS / (PAGE_SIZE / 512) + 1)
 #define MSCP_MAX_ERASE		2048
 #define MSCP_MAX_RETRIES	5
+#define MSCP_START_TRIES	6
+
+/* How often to look after a command that takes long */
+#define MSCP_POLL_SECONDS	5
 
 /* Spinning up a big disk takes a while. */
 #define MSCP_ONLINE_TIMEOUT	(120 * HZ)
@@ -71,6 +76,7 @@ struct mscp_request {
 	u16			status;
 	u8			retries;
 	bool			again;
+	unsigned int		waited;		/* seconds */
 	int			nents;
 	struct scatterlist	sg[MSCP_MAX_SEGMENTS];
 };
@@ -258,6 +264,7 @@ static blk_status_t mscp_queue_rq(struct blk_mq_hw_ctx *hctx,
 	ctlr->ref = (ctlr->ref + 0x100) & ~UQSSP_REF_EXEC;
 	req->ref = ctlr->ref | rq->tag;
 	req->again = false;
+	req->waited = 0;
 
 	cmd->ref = cpu_to_le32(req->ref);
 	cmd->unit = cpu_to_le16(unit->number);
@@ -390,16 +397,20 @@ static enum blk_eh_timer_return mscp_timeout(struct request *rq)
 	unsigned long flags;
 	bool answered;
 
-	/* If the controller still works, it was perhaps only an interrupt. */
-	if (uqssp_poll(&ctlr->port)) {
-		spin_lock_irqsave(&ctlr->port.lock, flags);
-		answered = !list_empty(&req->list);
-		spin_unlock_irqrestore(&ctlr->port.lock, flags);
-		if (!answered && !blk_mq_request_completed(rq)) {
-			dev_err(ctlr->port.dev, "%s: no answer to a command\n",
-				unit->disk->disk_name);
-			schedule_work(&ctlr->reset_work);
-		}
+	/*
+	 * This finds out if the controller has failed or if we have only
+	 * missed an interrupt. If it is neither, wait some more.
+	 */
+	if (!uqssp_poll(&ctlr->port))
+		return BLK_EH_RESET_TIMER;
+	spin_lock_irqsave(&ctlr->port.lock, flags);
+	answered = !list_empty(&req->list) || blk_mq_request_completed(rq);
+	spin_unlock_irqrestore(&ctlr->port.lock, flags);
+	req->waited += MSCP_POLL_SECONDS;
+	if (!answered && req->waited >= max(30U, 2 * ctlr->port.timeout)) {
+		dev_err(ctlr->port.dev, "%s: no answer to a command\n",
+			unit->disk->disk_name);
+		schedule_work(&ctlr->reset_work);
 	}
 	return BLK_EH_RESET_TIMER;
 }
@@ -570,7 +581,7 @@ static void mscp_reset_work(struct work_struct *work)
 {
 	struct mscp *ctlr = container_of(work, struct mscp, reset_work);
 	struct mscp_unit *unit;
-	int err;
+	int err, try;
 
 	mutex_lock(&ctlr->lock);
 	uqssp_stop(&ctlr->port);
@@ -583,19 +594,31 @@ static void mscp_reset_work(struct work_struct *work)
 	blk_mq_tagset_busy_iter(&ctlr->tags, mscp_cancel, NULL);
 	blk_mq_tagset_wait_completed_request(&ctlr->tags);
 
-	err = ctlr->dying ? -ENODEV : uqssp_start(&ctlr->port);
-	if (err)
-		dev_err(ctlr->port.dev, "controller is not working: %d\n", err);
+	/* The system may live on these disks, so do not give up soon. */
+	for (try = 0; try < MSCP_START_TRIES; try++) {
+		err = ctlr->dying ? -ENODEV : uqssp_start(&ctlr->port);
+		if (!err || ctlr->dying)
+			break;
+		msleep(1000 * try);
+	}
 	list_for_each_entry(unit, &ctlr->units, list) {
 		if (!err) {
 			mscp_unit_lost(unit);
 		} else {
 			unit->online = false;
 			unit->error = err;
-			blk_mark_disk_dead(unit->disk);
 		}
 	}
 	blk_mq_unquiesce_tagset(&ctlr->tags);
+	mutex_unlock(&ctlr->lock);
+	if (!err)
+		return;
+
+	/* A file system waits for its requests here: now they can fail. */
+	dev_err(ctlr->port.dev, "controller is not working: %d\n", err);
+	list_for_each_entry(unit, &ctlr->units, list)
+		blk_mark_disk_dead(unit->disk);
+	return;
 unlock:
 	mutex_unlock(&ctlr->lock);
 }
@@ -642,7 +665,7 @@ static int mscp_probe(struct qbus_device *qdev)
 	ctlr->tags.queue_depth = clamp(ctlr->port.credits - 1, 1, 14);
 	ctlr->tags.numa_node = NUMA_NO_NODE;
 	ctlr->tags.cmd_size = sizeof(struct mscp_request);
-	ctlr->tags.timeout = max(30U, 2 * ctlr->port.timeout) * HZ;
+	ctlr->tags.timeout = MSCP_POLL_SECONDS * HZ;
 	ctlr->tags.driver_data = ctlr;
 	err = blk_mq_alloc_tag_set(&ctlr->tags);
 	if (err)

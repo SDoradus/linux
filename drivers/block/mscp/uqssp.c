@@ -134,7 +134,7 @@ static void uqssp_check_sa(struct uqssp *port)
 {
 	unsigned int sa = readw(port->regs + UQSSP_SA);
 
-	if (!port->up || !(sa & (SA_ERROR | SA_STEPS)))
+	if (!port->up || !(sa & (SA_ERROR | SA_STEP1)))
 		return;
 	if (sa & SA_ERROR)
 		dev_err(port->dev, "controller failed with error %u\n",
@@ -223,7 +223,7 @@ EXPORT_SYMBOL_GPL(uqssp_cmd_end);
  */
 int uqssp_exec(struct uqssp *port, struct mscp_msg *msg, unsigned long timeout)
 {
-	unsigned long end = jiffies + timeout, flags;
+	unsigned long end = jiffies + timeout, wait = HZ / 20, flags;
 	u8 cmd_op = msg->opcode;
 	bool immediate = cmd_op <= MSCP_OP_SET_CTLR;
 	struct mscp_msg *cmd;
@@ -250,7 +250,8 @@ int uqssp_exec(struct uqssp *port, struct mscp_msg *msg, unsigned long timeout)
 	uqssp_cmd_end(port, flags, true);
 
 	/* A dead controller does not always interrupt, so ask it. */
-	while (!wait_for_completion_timeout(&port->exec_done, 2 * HZ)) {
+	while (!wait_for_completion_timeout(&port->exec_done, wait)) {
+		wait = min(2 * wait, 2UL * HZ);
 		if (uqssp_poll(port) && time_before(jiffies, end))
 			continue;
 		spin_lock_irqsave(&port->lock, flags);
@@ -405,13 +406,19 @@ static irqreturn_t uqssp_interrupt(int irq, void *data)
 bool uqssp_poll(struct uqssp *port)
 {
 	unsigned long flags;
+	unsigned int last;
 	bool up;
 
 	spin_lock_irqsave(&port->lock, flags);
+	last = (port->cmd_next + RING_SIZE - 1) % RING_SIZE;
 	if (port->up) {
 		if (uqssp_responses(port))
 			dev_dbg(port->dev, "missed an interrupt\n");
 		uqssp_check_sa(port);
+		/* Has it not yet seen the last command? */
+		if (le32_to_cpu(READ_ONCE(port->comm->cmd_desc[last])) &
+		    DESC_OWN)
+			uqssp_kick(port);
 	}
 	up = port->up;
 	spin_unlock_irqrestore(&port->lock, flags);
@@ -506,6 +513,13 @@ static int uqssp_init_port(struct uqssp *port)
 	mb();	/* all of that is done when the controller starts */
 	port->up = true;
 	writew(STEP4_GO | STEP4_LAST_FAIL, regs + UQSSP_SA);
+
+	/*
+	 * The specification does not say when the controller begins to look
+	 * for commands. If this is not the sign, uqssp_poll() will help.
+	 */
+	read_poll_timeout(readw, sa, !(sa & SA_STEP4), 100, 100000, false,
+			  regs + UQSSP_SA);
 	return 0;
 }
 
