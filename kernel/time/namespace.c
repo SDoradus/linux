@@ -212,6 +212,15 @@ static int timens_install(struct nsset *nsset, struct ns_common *new)
 	return 0;
 }
 
+#ifndef CONFIG_TIME_NS_VDSO
+/* There is no page to fill in, but nobody may change the offsets from now on. */
+void timens_commit(struct task_struct *tsk, struct time_namespace *ns)
+{
+	guard(mutex)(&timens_offset_lock);
+	ns->frozen_offsets = true;
+}
+#endif
+
 void timens_on_fork(struct nsproxy *nsproxy, struct task_struct *tsk)
 {
 	struct ns_common *nsc = &nsproxy->time_ns_for_children->ns;
