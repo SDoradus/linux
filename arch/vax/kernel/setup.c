@@ -46,6 +46,13 @@ static unsigned long early_mapped __initdata = BOOT_MAPPED;
 #define MEMORY_MAX	0x20000000
 #define MEMORY_STEP	0x00100000
 
+/*
+ * The data of the cache, for diagnostics. It answers like memory, unless there is
+ * memory in its place.
+ */
+#define CACHE_SPACE	0x10000000
+#define CACHE_SPACE_END	0x14000000
+
 static bool __init memory_answers(unsigned long phys)
 {
 	u32 v;
@@ -90,6 +97,8 @@ void __init vax_early_init(unsigned long rpb_phys)
 	     memory_size += MEMORY_STEP)
 		if (!memory_answers(memory_size))
 			break;
+	if (memory_size == CACHE_SPACE_END)
+		memory_size = CACHE_SPACE;
 }
 
 /*
