@@ -15,9 +15,7 @@
 #include <linux/sched/signal.h>
 #include <linux/sched/task_stack.h>
 #include <linux/syscalls.h>
-#include <linux/pagemap.h>
 #include <linux/uaccess.h>
-#include <asm/futex.h>
 #include <asm/setup.h>
 #include <asm/stacktrace.h>
 #include <asm/syscall.h>
@@ -248,30 +246,76 @@ static void trap_kernel(struct pt_regs *regs)
 	die("Exception in the kernel", regs, regs->vector);
 }
 
+/* No other program runs in these two, as no page is fetched. */
+static int try_user_cmpxchg32(struct pt_regs *regs, bool *equal)
+{
+	u32 __user *p = (u32 __user *)regs->r[0];
+	u32 value;
+
+	if (get_user(value, p))
+		return -EFAULT;
+	*equal = value == regs->r[1];
+	if (*equal && put_user(regs->r[2], p))
+		return -EFAULT;
+	regs->r[3] = value;
+	regs->pc = (unsigned long)user_cmpxchg_done;
+	return 0;
+}
+
+static int try_user_cmpxchg64(struct pt_regs *regs, bool *equal)
+{
+	u64 __user *p = (u64 __user *)regs->r[0];
+	u64 *old = (u64 *)&regs->r[2], *new = (u64 *)&regs->r[4], value;
+
+	if (get_user(value, p))
+		return -EFAULT;
+	*equal = value == *old;
+	if (*equal && put_user(*new, p))
+		return -EFAULT;
+	if (*equal) {
+		regs->psl &= ~PSL_C;
+		regs->pc = (unsigned long)user_cmpxchg64_stored;
+	} else {
+		*old = value;
+		regs->pc = (unsigned long)user_cmpxchg64_done;
+	}
+	return 0;
+}
+
 /*
- * A program that is single-stepped came into cmpxchg32 in the user page. It
- * would start again after each step, see arch_exit_to_user_mode_prepare().
- * So this step is the whole operation.
+ * A program that is single-stepped came into cmpxchg32 or cmpxchg64 in the user
+ * page. It would start again after each step, see restart_user_cmpxchg(). So
+ * this step is the whole operation.
+ *
+ * Returns false if a page is missing. The program then gets the signal that it
+ * gets without steps; or the page is there now, and the program starts again
+ * and comes back here before anyone hears of this step.
  */
 static bool finish_user_cmpxchg(struct pt_regs *regs)
 {
-	u32 __user *p = (u32 __user *)regs->r[0];
-	u32 old = regs->r[1], value;
-	int error;
+	unsigned long function = inside_user_cmpxchg(regs->pc);
+	unsigned long addr = regs->r[0];
+	bool equal = false;
+	int error, size;
 
-	for (;;) {
-		pagefault_disable();
-		error = futex_atomic_cmpxchg_inatomic(&value, p, old, regs->r[2]);
-		pagefault_enable();
-		if (!error)
-			break;
-		if (get_user(value, p) ||
-		    (value == old && fault_in_safe_writeable((char __user *)p, sizeof(*p))))
-			return false;
+	if (!function)
+		return true;
+
+	pagefault_disable();
+	if (function == USER_PAGE_CMPXCHG64) {
+		size = sizeof(u64);
+		error = try_user_cmpxchg64(regs, &equal);
+	} else {
+		size = sizeof(u32);
+		error = try_user_cmpxchg32(regs, &equal);
 	}
-	regs->r[3] = value;
-	regs->pc = (unsigned long)user_cmpxchg_done;
-	return true;
+	pagefault_enable();
+	if (!error)
+		return true;
+
+	if (fetch_page(regs, addr, equal) && offset_in_page(addr) + size > PAGE_SIZE)
+		fetch_page(regs, PAGE_ALIGN(addr), equal);
+	return false;
 }
 
 static void trap_user(struct pt_regs *regs)
@@ -279,11 +323,8 @@ static void trap_user(struct pt_regs *regs)
 	void __user *pc;
 	int signal = SIGILL, code = ILL_ILLOPC;
 
-	if (regs->vector == SCB_TRACE && inside_user_cmpxchg(regs) &&
-	    !finish_user_cmpxchg(regs)) {
-		force_sig_fault(SIGSEGV, SEGV_ACCERR, (void __user *)regs->r[0]);
+	if (regs->vector == SCB_TRACE && !finish_user_cmpxchg(regs))
 		return;
-	}
 	pc = (void __user *)regs->pc;
 	switch (regs->vector) {
 	case SCB_RESOP:

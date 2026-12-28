@@ -32,6 +32,31 @@ SYM_DATA_START(user_page_start)
 	.set	user_cmpxchg_done, USER_PAGE + (3b - 1b)
 
 	/*
+	 * cmpxchg64, called with JSB. r0: address, r2 and r3: old, r4 and r5:
+	 * new. C is clear if it stored; else C is set, and r2 and r3 are the
+	 * present value. It starts again if the program is interrupted between
+	 * "begun" and "done", except at "stored". MOVQ is never half done: the
+	 * processor tests both pages first if there are two, and interrupts
+	 * come between instructions. If it loads and there is a page fault, r2
+	 * and r3 are still the old value.
+	 */
+	.org	user_page_start + USER_PAGE_CMPXCHG64 - USER_PAGE
+1:	cmpl	(%r0),%r2
+2:	bneq	4f
+	cmpl	4(%r0),%r3
+	bneq	4f
+	movq	%r4,(%r0)		/* C stays clear */
+3:	rsb
+4:	movq	(%r0),%r2
+5:	bispsw	$PSL_C
+	rsb
+
+	.globl	user_cmpxchg64_begun, user_cmpxchg64_stored, user_cmpxchg64_done
+	.set	user_cmpxchg64_begun, USER_PAGE_CMPXCHG64 + (2b - 1b)
+	.set	user_cmpxchg64_stored, USER_PAGE_CMPXCHG64 + (3b - 1b)
+	.set	user_cmpxchg64_done, USER_PAGE_CMPXCHG64 + (5b - 1b)
+
+	/*
 	 * Signal delivery. The stack pointer is at the three arguments of the
 	 * handler, with its address in r0. RET removes them, and the rest of
 	 * the frame is above.
@@ -59,5 +84,5 @@ SYM_DATA_START(user_page_start)
 	.long	0
 
 	.org	user_page_start + USER_PAGE_VERSION - USER_PAGE
-	.long	1
+	.long	2			/* 2: cmpxchg64 */
 SYM_DATA_END_LABEL(user_page_start, SYM_L_GLOBAL, user_page_end)

@@ -122,6 +122,8 @@ static void handle_signal(struct ksignal *ksig, struct pt_regs *regs)
 	sigset_t *oldset = sigmask_to_save();
 	bool stepping = regs->psl & PSL_T;
 
+	/* The handler may go on with the context by itself, without rt_sigreturn. */
+	restart_user_cmpxchg(regs);
 	signal_setup_done(setup_rt_frame(ksig, oldset, regs), ksig, stepping);
 }
 

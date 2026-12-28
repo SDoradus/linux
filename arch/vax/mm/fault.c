@@ -28,7 +28,11 @@ static void bad_kernel_access(struct pt_regs *regs, unsigned long addr)
 	die(addr < PAGE_SIZE ? "Null pointer" : "Bad address", regs, regs->code);
 }
 
-static void fault(struct pt_regs *regs, unsigned long addr)
+/*
+ * Fetch a page for the program, or for the kernel on its behalf. Returns false if
+ * that did not work and there is a signal, or an exception that was fixed up.
+ */
+bool fetch_page(struct pt_regs *regs, unsigned long addr, bool write)
 {
 	unsigned int flags = FAULT_FLAG_DEFAULT;
 	struct mm_struct *mm = current->mm;
@@ -45,7 +49,7 @@ static void fault(struct pt_regs *regs, unsigned long addr)
 	perf_sw_event(PERF_COUNT_SW_PAGE_FAULTS, 1, regs, addr);
 	if (user_mode(regs))
 		flags |= FAULT_FLAG_USER;
-	if (regs->code & FAULT_WRITE)
+	if (write)
 		flags |= FAULT_FLAG_WRITE;
 
 retry:
@@ -64,10 +68,10 @@ retry:
 	if (fault_signal_pending(ret, regs)) {
 		if (!user_mode(regs))
 			bad_kernel_access(regs, addr);
-		return;
+		return false;
 	}
 	if (ret & VM_FAULT_COMPLETED)
-		return;
+		return true;
 	if (ret & VM_FAULT_RETRY) {
 		flags |= FAULT_FLAG_TRIED;
 		goto retry;
@@ -75,10 +79,10 @@ retry:
 	mmap_read_unlock(mm);
 
 	if (likely(!(ret & VM_FAULT_ERROR)))
-		return;
+		return true;
 	if (!user_mode(regs)) {
 		bad_kernel_access(regs, addr);
-		return;
+		return false;
 	}
 	if (ret & VM_FAULT_OOM)
 		pagefault_out_of_memory();
@@ -86,13 +90,14 @@ retry:
 		force_sig_fault(SIGBUS, BUS_ADRERR, (void __user *)addr);
 	else
 		force_sig_fault(SIGSEGV, SEGV_ACCERR, (void __user *)addr);
-	return;
+	return false;
 
 bad:
 	if (user_mode(regs))
 		force_sig_fault(SIGSEGV, si_code, (void __user *)addr);
 	else
 		bad_kernel_access(regs, addr);
+	return false;
 }
 
 asmlinkage void noinstr do_page_fault(struct pt_regs *regs)
@@ -106,7 +111,7 @@ asmlinkage void noinstr do_page_fault(struct pt_regs *regs)
 	    !hwpt_fault(mm, addr, regs->code & FAULT_WRITE)) {
 		if (!regs_irqs_disabled(regs))
 			local_irq_enable();
-		fault(regs, addr);
+		fetch_page(regs, addr, regs->code & FAULT_WRITE);
 		local_irq_disable();
 	}
 	instrumentation_end();

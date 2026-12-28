@@ -2,6 +2,9 @@
 #ifndef _ASM_VAX_TRAPS_H
 #define _ASM_VAX_TRAPS_H
 
+#include <linux/linkage.h>
+#include <linux/types.h>
+
 struct pt_regs;
 struct task_struct;
 
@@ -34,6 +37,9 @@ asmlinkage void do_interrupt(struct pt_regs *regs);
 asmlinkage void return_to_user(struct pt_regs *regs);
 
 void show_call_trace(struct task_struct *task, struct pt_regs *regs, const char *loglvl);
+
+/* fault.c */
+bool fetch_page(struct pt_regs *regs, unsigned long addr, bool write);
 
 /* emulate.c */
 void emulate_instruction(struct pt_regs *regs);
