@@ -5,6 +5,7 @@
 #include <linux/memblock.h>
 #include <linux/mm.h>
 #include <linux/seq_file.h>
+#include <linux/sizes.h>
 #include <linux/string.h>
 #include <asm/ka655.h>
 #include <asm/pgtable.h>
@@ -17,9 +18,17 @@
 
 /* What VMB, the boot program in the ROM, leaves for us: offsets in its RPB */
 #define RPB_BOOT_FLAGS	0x30		/* from B/R5:flags */
+#define RPB_BITMAP	0x48		/* address of the bitmap of good pages */
 #define RPB_PAGES	0x4c		/* number of good pages, of 512 bytes */
 
+/*
+ * The top of memory is the ROM's: its bitmap of good pages, with a bit for
+ * each 512 bytes, this much for its own variables, and the Q-bus map.
+ */
+#define ROM_VARIABLES	0x4000
+
 static u32 boot_flags __initdata;
+static unsigned long rom_bitmap __initdata;
 static unsigned long memory_size __initdata;
 
 /*
@@ -60,8 +69,10 @@ void __init vax_early_init(unsigned long rpb_phys)
 	const u8 *rpb = __va(rpb_phys);
 
 	/* The RPB may be where our vectors go. */
-	if (rpb_phys < BOOT_SPT && *(u32 *)(rpb + RPB_PAGES))
+	if (rpb_phys < BOOT_SPT && *(u32 *)(rpb + RPB_PAGES)) {
 		boot_flags = *(u32 *)(rpb + RPB_BOOT_FLAGS);
+		rom_bitmap = *(u32 *)(rpb + RPB_BITMAP);
+	}
 
 	mtpr(4, PR_ASTLVL);			/* no asynchronous traps */
 	trap_init_early();
@@ -78,16 +89,24 @@ void __init vax_early_init(unsigned long rpb_phys)
 			break;
 }
 
-/* The Q-bus sees memory through a table that is itself in memory. */
+/*
+ * The Q-bus sees memory through a table that is itself in memory. The ROM made
+ * it. It wants to find its bitmap again when we restart: it does not look for
+ * good memory a second time, and boots nothing if there is none.
+ */
 static void __init reserve_qbus_map(void)
 {
 	phys_addr_t map = __raw_readl(cqbic + CQBIC_MBR) & MBR_ADDRESS;
+	phys_addr_t bitmap = map - ROM_VARIABLES -
+			     PAGE_ALIGN(memory_size / HWPAGE_SIZE / 8);
 
 	if (map && map + QBUS_MAP_SIZE <= memory_size) {
-		memblock_reserve(map, QBUS_MAP_SIZE);
+		if (rom_bitmap && rom_bitmap < bitmap && bitmap - rom_bitmap < SZ_64K)
+			bitmap = PAGE_ALIGN_DOWN(rom_bitmap);
+		memblock_reserve(bitmap, map + QBUS_MAP_SIZE - bitmap);
 		return;
 	}
-	/* Not started by the ROM */
+	/* Not started by the ROM, or mem= keeps us away from there */
 	map = memblock_phys_alloc(QBUS_MAP_SIZE, QBUS_MAP_SIZE);
 	if (!map)
 		panic("No memory for the Q-bus map");
