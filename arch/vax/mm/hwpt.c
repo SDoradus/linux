@@ -438,7 +438,7 @@ static unsigned long vmalloc_size __initdata;
 
 static int __init parse_vmalloc(char *arg)
 {
-	vmalloc_size = memparse(arg, NULL);
+	vmalloc_size = min(memparse(arg, NULL), SZ_1G);
 	return 0;
 }
 early_param("vmalloc", parse_vmalloc);
@@ -484,8 +484,7 @@ void __init paging_init(void)
 	most = SZ_1G - memory - SZ_64K - stacks - BOARD_PAGES * PAGE_SIZE -
 	       PAGE_ALIGN(nr_windows * window_tables * HWPAGE_SIZE);
 	if (vmalloc_size > most) {
-		pr_warn("vmalloc=%luK is too much, %luK is possible\n",
-			vmalloc_size / SZ_1K, most / SZ_1K);
+		pr_warn("vmalloc= is too much, system space has room for %luK\n", most / SZ_1K);
 		vmalloc_size = most;
 	}
 
@@ -498,7 +497,7 @@ void __init paging_init(void)
 
 	table = memblock_alloc(entries * sizeof(u32), PAGE_SIZE);
 	if (!table)
-		panic("No room for %lu KB of page tables below %lu KB: is the initrd too large?",
+		panic("No room for %lu KB of page tables below %lu KB: is the initrd or vmalloc= too large?",
 		      DIV_ROUND_UP(entries, 256), (unsigned long)memblock_get_current_limit() / SZ_1K);
 	for (i = 0; i < memory >> HWPAGE_SHIFT; i++)
 		table[i] = HWPTE_V | HWPTE_M | HWPTE_KW | i;
