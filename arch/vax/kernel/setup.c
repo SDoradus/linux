@@ -7,6 +7,7 @@
 #include <linux/seq_file.h>
 #include <linux/sizes.h>
 #include <linux/string.h>
+#include <linux/swap.h>
 #include <asm/ka655.h>
 #include <asm/pgtable.h>
 #include <asm/sections.h>
@@ -116,6 +117,11 @@ static void __init reserve_qbus_map(void)
 
 static void __init setup_memory(void)
 {
+	/* From paging_init() on, there is nothing after the end of memory. */
+	if (memory_size < __pa(_end) + SZ_256K)
+		panic("Not enough memory: %lu KB, and this kernel takes %lu KB",
+		      memory_size / SZ_1K, __pa(_end) / SZ_1K);
+
 	memblock_add(0, memory_size);
 	memblock_reserve(0, __pa(USER_PAGE) + PAGE_SIZE);
 	memblock_reserve(BOOT_SPT, BOOT_MAPPED / HWPAGE_SIZE * 4);
@@ -155,6 +161,17 @@ void __init setup_arch(char **cmdline_p)
 	setup_user_page();
 	paging_init();
 }
+
+/* Drivers may wait for memory forever, so say it before them. */
+static int __init check_free_memory(void)
+{
+	unsigned long free = nr_free_pages() * (PAGE_SIZE / SZ_1K);
+
+	if (free < SZ_1M / SZ_1K)
+		pr_warn("Only %lu KB of memory left, this may not be enough to start\n", free);
+	return 0;
+}
+core_initcall(check_free_memory);
 
 static int show_cpuinfo(struct seq_file *m, void *v)
 {
