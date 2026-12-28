@@ -33,6 +33,7 @@
 #define TIMER_NEXT	0x8
 #define TIMER_VECTOR	0xc
 #define SSC_RAM		0x400		/* 1 KB with a battery */
+#define SSC_RAM_USER	0x7fc		/* the last longword is not the ROM's */
 
 /* The console program looks at the first byte of the RAM after a halt. */
 #define CPMBX_HALT_ACTION	0x03

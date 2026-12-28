@@ -87,11 +87,12 @@ config VAX_EMULATE
 	  Without this, such a program gets SIGILL. If unsure, say Y.
 
 config VAX_YEAR
-	int "The year that it is"
+	int "The year that it is, if nothing else says so"
 	default 2026
 	help
 	  The battery-backed clock of the VAX counts from the beginning of the
-	  year, and does not say which year. This one is assumed.
+	  year, and does not say which year. Linux keeps the date next to it, in
+	  battery-backed memory. This year is assumed when nothing is there.
 
 source "arch/vax/qbus/Kconfig"
 source "kernel/Kconfig.hz"

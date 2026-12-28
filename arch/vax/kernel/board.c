@@ -10,6 +10,7 @@
 #include <asm/ka655.h>
 #include <asm/pgtable.h>
 #include <asm/setup.h>
+#include <asm/time.h>
 #include <asm/traps.h>
 #include <asm/uaccess.h>
 
@@ -108,6 +109,7 @@ EXPORT_SYMBOL(__const_udelay);
 static void __noreturn console_halt(u8 action)
 {
 	local_irq_disable();
+	remember_day();
 	mtpr(0, PR_IORESET);
 	__raw_writeb(action, ssc + SSC_RAM);
 	for (;;)

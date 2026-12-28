@@ -10,7 +10,6 @@
 #include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/sched_clock.h>
-#include <linux/timekeeping.h>
 #include <linux/timex.h>
 #include <asm/irq.h>
 #include <asm/ka655.h>
@@ -113,24 +112,4 @@ void __init time_init(void)
 	ssc_event.cpumask = cpumask_of(0);
 	ssc_event.irq = irq;
 	clockevents_config_and_register(&ssc_event, FREQUENCY, 50, 0x7fffffff);
-}
-
-/*
- * The time of year clock counts hundredths of a second from the beginning of
- * the year, where it has a base that says it was set. It does not know which
- * year that is.
- */
-#define TODR_BASE	0x10000000
-
-void read_persistent_clock64(struct timespec64 *ts)
-{
-	u32 todr = mfpr(PR_TODR);
-
-	ts->tv_sec = 0;
-	ts->tv_nsec = 0;
-	if (todr < TODR_BASE)
-		return;
-	todr -= TODR_BASE;
-	ts->tv_sec = mktime64(CONFIG_VAX_YEAR, 1, 1, 0, 0, 0) + todr / 100;
-	ts->tv_nsec = todr % 100 * 10 * NSEC_PER_MSEC;
 }
