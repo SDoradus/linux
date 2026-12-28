@@ -111,20 +111,17 @@ static u32 cmd_desc(struct uqssp *port, unsigned int i)
 
 /* ---- failure ---- */
 
-/* Ends uqssp_exec() without an answer, now that the port is down. */
-static void uqssp_exec_abandon(struct uqssp *port)
-{
-	if (port->exec_msg) {
-		port->exec_msg = NULL;
-		complete(&port->exec_done);
-	}
-}
-
+/*
+ * We do not talk to the controller any more. That does not mean that it has
+ * stopped: until uqssp_stop() it may still transfer data for its commands.
+ */
 static void uqssp_fail(struct uqssp *port)
 {
 	lockdep_assert_held(&port->lock);
 	port->up = false;
-	uqssp_exec_abandon(port);
+	/* uqssp_exec() has to stop the controller before it returns. */
+	if (port->exec_msg)
+		complete(&port->exec_done);
 	/* While it starts, uqssp_start() takes care of errors. */
 	if (port->started)
 		port->ops->failed(port);
@@ -142,6 +139,33 @@ static void uqssp_check_sa(struct uqssp *port)
 	else
 		dev_err(port->dev, "controller was reset, SA %#06x\n", sa);
 	uqssp_fail(port);
+}
+
+static void __uqssp_stop(struct uqssp *port)
+{
+	unsigned long flags;
+	unsigned int sa;
+
+	lockdep_assert_held(&port->stop_lock);
+	spin_lock_irqsave(&port->lock, flags);
+	port->up = false;
+	port->started = false;
+	spin_unlock_irqrestore(&port->lock, flags);
+
+	/* This starts an initialisation, which then waits for us. */
+	writew(0, port->regs + UQSSP_IP);
+	if (read_poll_timeout(readw, sa, sa & (SA_STEP1 | SA_ERROR), 100,
+			      STEP_TIMEOUT_US, false, port->regs + UQSSP_SA))
+		dev_err(port->dev, "controller does not stop, SA %#06x\n", sa);
+
+	/* Only now the command of uqssp_exec() is over. */
+	spin_lock_irqsave(&port->lock, flags);
+	if (port->exec_msg) {
+		port->exec_msg = NULL;
+		port->exec_err = -EIO;
+		complete(&port->exec_done);
+	}
+	spin_unlock_irqrestore(&port->lock, flags);
 }
 
 /* ---- commands ---- */
@@ -220,6 +244,9 @@ EXPORT_SYMBOL_GPL(uqssp_cmd_end);
  *
  * Returns 0 if there is an answer, whose status may still be an error. A
  * controller that does not answer in time has failed.
+ *
+ * Without an answer, the controller has been stopped when this returns. So the
+ * caller can always unmap the buffer of the command.
  */
 int uqssp_exec(struct uqssp *port, struct mscp_msg *msg, unsigned long timeout)
 {
@@ -252,20 +279,29 @@ int uqssp_exec(struct uqssp *port, struct mscp_msg *msg, unsigned long timeout)
 	/* A dead controller does not always interrupt, so ask it. */
 	while (!wait_for_completion_timeout(&port->exec_done, wait)) {
 		wait = min(2 * wait, 2UL * HZ);
-		if (uqssp_poll(port) && time_before(jiffies, end))
-			continue;
-		spin_lock_irqsave(&port->lock, flags);
-		if (port->up && port->exec_msg) {
-			dev_err(port->dev, "no answer to command %u\n",
-				cmd_op);
-			uqssp_fail(port);
-			err = -ETIMEDOUT;
-		}
-		spin_unlock_irqrestore(&port->lock, flags);
-		break;
+		if (!uqssp_poll(port) || time_after_eq(jiffies, end))
+			break;
 	}
-	if (!err && !READ_ONCE(port->up))
+
+	spin_lock_irqsave(&port->lock, flags);
+	if (!port->exec_msg) {
+		err = port->exec_err;
+	} else if (port->up) {
+		dev_err(port->dev, "no answer to command %u\n", cmd_op);
+		uqssp_fail(port);
+		err = -ETIMEDOUT;
+	} else {
 		err = -EIO;
+	}
+	spin_unlock_irqrestore(&port->lock, flags);
+
+	if (err) {
+		/* If somebody else has stopped it, it may be running again. */
+		mutex_lock(&port->stop_lock);
+		if (READ_ONCE(port->exec_msg))
+			__uqssp_stop(port);
+		mutex_unlock(&port->stop_lock);
+	}
 out:
 	mutex_unlock(&port->exec_lock);
 	return err;
@@ -336,6 +372,7 @@ static void uqssp_response(struct uqssp *port, const struct uqssp_rsp *rsp)
 			   le32_to_cpu(msg->ref) == port->exec_ref) {
 			memcpy(port->exec_msg, msg, sizeof(*msg));
 			port->exec_msg = NULL;
+			port->exec_err = 0;
 			complete(&port->exec_done);
 		}
 		break;
@@ -590,24 +627,14 @@ EXPORT_SYMBOL_GPL(uqssp_start);
  * uqssp_stop - stop the controller
  * @port: the port
  *
- * After this there are no more responses, and nothing is written to memory.
+ * After this there are no more responses, and the controller does not access
+ * memory. uqssp_exec() returns an error if it was waiting.
  */
 void uqssp_stop(struct uqssp *port)
 {
-	unsigned long flags;
-	unsigned int sa;
-
-	spin_lock_irqsave(&port->lock, flags);
-	port->up = false;
-	port->started = false;
-	uqssp_exec_abandon(port);
-	spin_unlock_irqrestore(&port->lock, flags);
-
-	/* This starts an initialisation, which then waits for us. */
-	writew(0, port->regs + UQSSP_IP);
-	if (read_poll_timeout(readw, sa, sa & (SA_STEP1 | SA_ERROR), 100,
-			      USEC_PER_SEC, false, port->regs + UQSSP_SA))
-		dev_err(port->dev, "controller does not stop, SA %#06x\n", sa);
+	mutex_lock(&port->stop_lock);
+	__uqssp_stop(port);
+	mutex_unlock(&port->stop_lock);
 }
 EXPORT_SYMBOL_GPL(uqssp_stop);
 
@@ -649,6 +676,7 @@ int uqssp_init(struct uqssp *port, struct qbus_device *qdev,
 	port->connection = connection;
 	spin_lock_init(&port->lock);
 	mutex_init(&port->exec_lock);
+	mutex_init(&port->stop_lock);
 	init_completion(&port->exec_done);
 
 	port->comm = dma_alloc_coherent(port->dev, sizeof(*port->comm),
