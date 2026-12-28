@@ -63,7 +63,8 @@ do {									\
 		     ".popsection\n"					\
 		     EX_TABLE("1b", "3b")				\
 		     : "=r" (err), "=r" (x)				\
-		     : "m" (*(ptr)), "i" (-EFAULT), "0" (0), "1" (0)	\
+		     : "m" (*(ptr)), "i" (-EFAULT), "0" (0),		\
+		       "1" ((__typeof__(x))0)				\
 		     : "cc")
 
 #define __get_user_size(x, ptr, size, err)				\
