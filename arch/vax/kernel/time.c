@@ -6,10 +6,12 @@
 #include <linux/clockchips.h>
 #include <linux/clocksource.h>
 #include <linux/delay.h>
+#include <linux/export.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/sched_clock.h>
 #include <linux/timekeeping.h>
+#include <linux/timex.h>
 #include <asm/irq.h>
 #include <asm/ka655.h>
 #include <asm/time.h>
@@ -40,6 +42,12 @@ static u64 read_counter(struct clocksource *cs)
 {
 	return ssc_microseconds();
 }
+
+cycles_t notrace get_cycles(void)
+{
+	return ssc_microseconds();
+}
+EXPORT_SYMBOL(get_cycles);
 
 static struct clocksource ssc_clocksource = {
 	.name	= "ssc",
