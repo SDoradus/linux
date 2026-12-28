@@ -6,9 +6,9 @@
 
 /*
  * Interrupts and softirqs have a stack of their own, see irq.c. Kernel stacks
- * are in the vmalloc area with an invalid page below them. Running into it
- * is a fault that the processor cannot push, so it takes the vector "kernel
- * stack not valid" on the interrupt stack, and we can say what happened.
+ * are in a part of the vmalloc area, with an invalid page below them. Running
+ * into it is a fault that the processor cannot push, so it takes the vector
+ * "kernel stack not valid" on the interrupt stack, and we can say what happened.
  */
 #define THREAD_SIZE_ORDER	1
 #define THREAD_SIZE		(PAGE_SIZE << THREAD_SIZE_ORDER)

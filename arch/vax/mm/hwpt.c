@@ -50,6 +50,7 @@
 #define SINGLE_FLUSHES	4
 
 unsigned long p0_end __ro_after_init;
+unsigned long vmap_stack_start __ro_after_init;
 unsigned long vmalloc_start __ro_after_init;
 unsigned long vmalloc_end __ro_after_init;
 EXPORT_SYMBOL(vmalloc_start);
@@ -442,20 +443,26 @@ static int __init parse_vmalloc(char *arg)
 early_param("vmalloc", parse_vmalloc);
 
 /*
- * System space from its beginning: all memory; the vmalloc area; the
- * registers of the board; the windows. An entry of the table takes 1/128 of
- * what it maps, so the sizes depend on that of memory:
+ * System space from its beginning: all memory; the vmalloc area, first the
+ * part for kernel stacks; the registers of the board; the windows. An entry of
+ * the table takes 1/128 of what it maps, so the sizes depend on that of memory:
  *
  *	memory	table: memory	vmalloc		windows		pool	together
  *	32 MB	256 KB		64 KB		8 * 17 KB	128 KB	1.8 %
  *	16 MB	128 KB		32 KB		4 *  9 KB	64 KB	1.6 %
- *	 8 MB	 64 KB		16 KB		4 *  5 KB	32 KB	1.6 %
+ *	 8 MB	 64 KB		20 KB		4 *  5 KB	32 KB	1.7 %
+ *
+ * A program can fill the vmalloc area, for example with socket filters, each of
+ * which takes a page and an invalid one. There are too many ways to do it for
+ * a limit, and an area that lasts longer than memory would need a table four
+ * times as large. So the stacks do not share it: their part has room for all
+ * threads that set_max_threads() allows, and root can always start a process.
  */
 void __init paging_init(void)
 {
 	unsigned long memory = PAGE_ALIGN_DOWN(memblock_end_of_DRAM());
 	unsigned long max_zone_pfn[MAX_NR_ZONES] = { 0 };
-	unsigned long window_tables, addr, entries;
+	unsigned long window_tables, addr, entries, stacks;
 	unsigned int i;
 	u32 *table;
 
@@ -463,10 +470,12 @@ void __init paging_init(void)
 	nr_windows = clamp(memory / SZ_4M, 4, 16);
 	nr_tables = clamp(memory / SZ_128K, 64, 4096);
 	if (!vmalloc_size)
-		vmalloc_size = max(memory / 4, SZ_2M);
+		vmalloc_size = max(memory / 16, SZ_1M);
+	stacks = memory / (THREAD_SIZE * 8) * (THREAD_SIZE + PAGE_SIZE);
 
-	vmalloc_start = PAGE_OFFSET + memory + SZ_64K;
-	vmalloc_end = vmalloc_start + ALIGN(vmalloc_size, SZ_1M);
+	vmap_stack_start = PAGE_OFFSET + memory + SZ_64K;
+	vmalloc_start = vmap_stack_start + stacks;
+	vmalloc_end = vmalloc_start + PAGE_ALIGN(vmalloc_size);
 	addr = vmalloc_end + BOARD_PAGES * PAGE_SIZE;
 	window_tables = (p0_end >> TABLE_SHIFT) + P1_TABLES;
 	entries = (addr + nr_windows * window_tables * HWPAGE_SIZE - PAGE_OFFSET) >>
@@ -503,8 +512,8 @@ void __init paging_init(void)
 	pcb.p0lr |= p0_end >> HWPAGE_SHIFT;
 	pcb.p1lr = (P1_START - P1_BASE) >> HWPAGE_SHIFT;
 
-	pr_info("Page tables: %lu KB for %lu MB of memory and %lu MB of vmalloc space;\n",
-		entries / 256, memory >> 20, vmalloc_size >> 20);
+	pr_info("Page tables: %lu KB for %lu KB of memory, %lu KB of stacks, %lu KB of vmalloc space;\n",
+		entries / 256, memory / SZ_1K, stacks / SZ_1K, vmalloc_size / SZ_1K);
 	pr_info("  programs: %u windows of %lu MB, %u KB of tables\n",
 		nr_windows, p0_end >> 20, nr_tables / 2);
 
