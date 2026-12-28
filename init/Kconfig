@@ -1371,6 +1371,8 @@ config UTS_NS
 
 config TIME_NS
 	bool "TIME namespace"
+	# The vDSO of sparc64 is one of its own and does not know the offsets.
+	depends on GENERIC_GETTIMEOFDAY || !SPARC64
 	default y
 	help
 	  In this namespace boottime and monotonic clocks can be set.
