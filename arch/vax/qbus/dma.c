@@ -25,6 +25,7 @@
 #include <linux/scatterlist.h>
 #include <linux/sizes.h>
 #include <linux/spinlock.h>
+#include <linux/vmalloc.h>
 
 #include <asm/qbus.h>
 
@@ -210,25 +211,51 @@ fail:
 	return -ENOMEM;
 }
 
+static void qbus_free_mem(void *mem, size_t size)
+{
+	if (is_vmalloc_addr(mem))
+		vfree(mem);
+	else
+		free_pages_exact(mem, size);
+}
+
+/*
+ * Several pages come from vmalloc() if possible: with little memory, there may
+ * not be as many in a row, and thanks to the map there need not be.
+ */
 static void *qbus_alloc(struct device *dev, size_t size, dma_addr_t *handle,
 			gfp_t gfp, unsigned long attrs)
 {
-	unsigned long align;
+	unsigned long align, off;
+	unsigned int at;
 	void *mem;
 
 	size = PAGE_ALIGN(size);
-	mem = alloc_pages_exact(size, (gfp & ~__GFP_COMP) | __GFP_ZERO);
+	gfp = (gfp & ~__GFP_COMP) | __GFP_ZERO;
+	if (size > PAGE_SIZE && gfpflags_allow_blocking(gfp))
+		mem = __vmalloc(size, gfp);
+	else
+		mem = alloc_pages_exact(size, gfp);
 	if (!mem)
 		return NULL;
 
 	/* The bus address is aligned to the size, as the DMA API promises. */
 	align = roundup_pow_of_two(size) >> QMAP_SHIFT;
-	*handle = qbus_map(dev, virt_to_phys(mem), size,
-			   dev->coherent_dma_mask, align - 1);
-	if (*handle == DMA_MAPPING_ERROR) {
-		free_pages_exact(mem, size);
+	at = qmap_alloc(dev, size >> QMAP_SHIFT, dev->coherent_dma_mask,
+			align - 1);
+	if (!at) {
+		qbus_free_mem(mem, size);
 		return NULL;
 	}
+	for (off = 0; off < size; off += PAGE_SIZE) {
+		struct page *page = is_vmalloc_addr(mem) ?
+				    vmalloc_to_page(mem + off) :
+				    virt_to_page(mem + off);
+
+		qmap_set(at + (off >> QMAP_SHIFT), page_to_phys(page),
+			 PAGE_SIZE >> QMAP_SHIFT);
+	}
+	*handle = (dma_addr_t)at << QMAP_SHIFT;
 	return mem;
 }
 
@@ -237,7 +264,7 @@ static void qbus_free(struct device *dev, size_t size, void *mem,
 {
 	size = PAGE_ALIGN(size);
 	qmap_free(handle, size);
-	free_pages_exact(mem, size);
+	qbus_free_mem(mem, size);
 }
 
 static int qbus_dma_supported(struct device *dev, u64 mask)
@@ -261,13 +288,15 @@ static unsigned long qbus_get_merge_boundary(struct device *dev)
 	return QMAP_MASK;
 }
 
+/*
+ * No .mmap and .get_sgtable: the common ones expect that coherent memory is in
+ * one piece, and no driver for this bus needs them.
+ */
 const struct dma_map_ops qbus_dma_ops = {
 	.alloc			= qbus_alloc,
 	.free			= qbus_free,
 	.alloc_pages_op		= dma_common_alloc_pages,
 	.free_pages		= dma_common_free_pages,
-	.mmap			= dma_common_mmap,
-	.get_sgtable		= dma_common_get_sgtable,
 	.map_page		= qbus_map_page,
 	.unmap_page		= qbus_unmap_page,
 	.map_sg			= qbus_map_sg,

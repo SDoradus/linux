@@ -25,6 +25,7 @@
 #include <linux/module.h>
 #include <linux/scatterlist.h>
 #include <linux/string_helpers.h>
+#include <linux/vmalloc.h>
 #include <linux/workqueue.h>
 
 #include <asm/qbus.h>
@@ -53,6 +54,7 @@ struct mscp {
 	struct work_struct	done_work;
 	struct list_head	done;		/* under port.lock */
 	u32			ref;		/* under port.lock */
+	struct scatterlist	*sg;		/* a list for each tag */
 	bool			dying;		/* do not start it again */
 };
 
@@ -81,7 +83,6 @@ struct mscp_request {
 	bool			again;
 	unsigned int		waited;		/* seconds */
 	int			nents;
-	struct scatterlist	sg[MSCP_MAX_SEGMENTS];
 };
 
 static DEFINE_IDA(mscp_ida);
@@ -201,12 +202,22 @@ static const struct block_device_operations mscp_fops = {
 
 /* ---- requests ---- */
 
+/*
+ * The lists are not part of struct mscp_request, because the I/O scheduler has
+ * many more requests than there are tags. A request has a tag from before
+ * mscp_queue_rq() until it is requeued or ended, and is unmapped before that.
+ */
+static struct scatterlist *mscp_sg(struct mscp *ctlr, struct request *rq)
+{
+	return ctlr->sg + rq->tag * MSCP_MAX_SEGMENTS;
+}
+
 static void mscp_unmap(struct mscp *ctlr, struct request *rq)
 {
 	struct mscp_request *req = blk_mq_rq_to_pdu(rq);
 
 	if (req->nents)
-		dma_unmap_sg(ctlr->port.dev, req->sg, req->nents,
+		dma_unmap_sg(ctlr->port.dev, mscp_sg(ctlr, rq), req->nents,
 			     rq_dma_dir(rq));
 	req->nents = 0;
 }
@@ -214,14 +225,15 @@ static void mscp_unmap(struct mscp *ctlr, struct request *rq)
 static blk_status_t mscp_map(struct mscp *ctlr, struct request *rq)
 {
 	struct mscp_request *req = blk_mq_rq_to_pdu(rq);
+	struct scatterlist *sg = mscp_sg(ctlr, rq);
 	int nents, count;
 
 	req->nents = 0;
 	if (!blk_rq_nr_phys_segments(rq) || req_op(rq) == REQ_OP_WRITE_ZEROES)
 		return BLK_STS_OK;
 
-	nents = blk_rq_map_sg(rq, req->sg);
-	count = dma_map_sg(ctlr->port.dev, req->sg, nents, rq_dma_dir(rq));
+	nents = blk_rq_map_sg(rq, sg);
+	count = dma_map_sg(ctlr->port.dev, sg, nents, rq_dma_dir(rq));
 	if (!count)
 		return BLK_STS_RESOURCE;
 	req->nents = nents;
@@ -285,7 +297,7 @@ static blk_status_t mscp_queue_rq(struct blk_mq_hw_ctx *hctx,
 	cmd->opcode = opcode;
 	cmd->xfer.count = cpu_to_le32(blk_rq_bytes(rq));
 	if (req->nents)
-		cmd->xfer.buffer = cpu_to_le32(sg_dma_address(req->sg));
+		cmd->xfer.buffer = cpu_to_le32(sg_dma_address(mscp_sg(ctlr, rq)));
 	cmd->xfer.lbn = cpu_to_le32(blk_rq_pos(rq));
 	uqssp_cmd_end(&ctlr->port, flags, bd->last);
 	return BLK_STS_OK;
@@ -439,7 +451,6 @@ static int mscp_init_request(struct blk_mq_tag_set *set, struct request *rq,
 	INIT_LIST_HEAD(&req->list);
 	req->ref = 0;
 	req->retries = 0;
-	sg_init_table(req->sg, MSCP_MAX_SEGMENTS);
 	return 0;
 }
 
@@ -656,6 +667,7 @@ static const struct uqssp_ops mscp_port_ops = {
 static int mscp_probe(struct qbus_device *qdev)
 {
 	struct mscp *ctlr;
+	unsigned int i;
 	int err;
 
 	ctlr = kzalloc(sizeof(*ctlr), GFP_KERNEL);
@@ -686,9 +698,20 @@ static int mscp_probe(struct qbus_device *qdev)
 	ctlr->tags.cmd_size = sizeof(struct mscp_request);
 	ctlr->tags.timeout = MSCP_POLL_SECONDS * HZ;
 	ctlr->tags.driver_data = ctlr;
+
+	ctlr->sg = vmalloc_array(ctlr->tags.queue_depth * MSCP_MAX_SEGMENTS,
+				 sizeof(*ctlr->sg));
+	if (!ctlr->sg) {
+		err = -ENOMEM;
+		goto stop_port;
+	}
+	for (i = 0; i < ctlr->tags.queue_depth; i++)
+		sg_init_table(ctlr->sg + i * MSCP_MAX_SEGMENTS,
+			      MSCP_MAX_SEGMENTS);
+
 	err = blk_mq_alloc_tag_set(&ctlr->tags);
 	if (err)
-		goto stop_port;
+		goto free_sg;
 
 	mutex_unlock(&ctlr->lock);
 	qbus_set_drvdata(qdev, ctlr);
@@ -696,6 +719,8 @@ static int mscp_probe(struct qbus_device *qdev)
 	mscp_scan(ctlr);
 	return 0;
 
+free_sg:
+	vfree(ctlr->sg);
 stop_port:
 	uqssp_stop(&ctlr->port);
 exit_port:
@@ -740,6 +765,7 @@ static void mscp_remove(struct qbus_device *qdev)
 		kfree(unit);
 	}
 	blk_mq_free_tag_set(&ctlr->tags);
+	vfree(ctlr->sg);
 	kfree(ctlr);
 }
 
