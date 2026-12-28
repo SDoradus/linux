@@ -6,7 +6,7 @@
 config NET_VENDOR_DEC
 	bool "Digital Equipment devices"
 	default y
-	depends on PCI || EISA || CARDBUS
+	depends on PCI || EISA || CARDBUS || QBUS
 	help
 	  If you have a network (Ethernet) card belonging to this class, say Y.
 
@@ -17,4 +17,14 @@ config NET_VENDOR_DEC
 
 if NET_VENDOR_DEC
 source "drivers/net/ethernet/dec/tulip/Kconfig"
+
+config DELQA
+	tristate "DEC DELQA and DEQNA support"
+	depends on QBUS
+	help
+	  The Ethernet controllers of Q-bus systems such as the MicroVAX.
+
+	  To compile this driver as a module, choose M here: the module will be
+	  called delqa.
+
 endif # NET_VENDOR_DEC

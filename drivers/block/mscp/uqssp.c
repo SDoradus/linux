@@ -349,7 +349,7 @@ static int uqssp_responses(struct uqssp *port)
 		dma_wmb();
 		WRITE_ONCE(comm->rsp_desc[i],
 			   cpu_to_le32(rsp_desc(port, i) | DESC_OWN | DESC_FLAG));
-		mb();
+		mb();	/* see above */
 		port->rsp_next = (i + 1) % RING_SIZE;
 		count++;
 	}
@@ -478,7 +478,7 @@ static int uqssp_init_port(struct uqssp *port)
 	port->rsp_next = 0;
 	port->credits = 1;		/* for the first command */
 	port->active = 0;
-	mb();
+	mb();	/* all of that is done when the controller starts */
 	port->up = true;
 	writew(STEP4_GO | STEP4_LAST_FAIL, regs + UQSSP_SA);
 	return 0;
