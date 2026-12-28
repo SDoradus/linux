@@ -112,7 +112,11 @@ static void __init reserve_qbus_map(void)
 	phys_addr_t bitmap = map - ROM_VARIABLES -
 			     PAGE_ALIGN(memory_size / HWPAGE_SIZE / 8);
 
-	if (map) {
+	/*
+	 * If the ROM did not start us, the register has what it was at power-on or
+	 * what an earlier kernel left, and that may be in the initrd now.
+	 */
+	if (map >= __pa(_end) && !memblock_is_region_reserved(map, QBUS_MAP_SIZE)) {
 		if (rom_bitmap && rom_bitmap < bitmap && bitmap - rom_bitmap < SZ_64K)
 			bitmap = PAGE_ALIGN_DOWN(rom_bitmap);
 		/* mem= may keep us away from all of it, or from a part. */
@@ -121,7 +125,7 @@ static void __init reserve_qbus_map(void)
 		if (map + QBUS_MAP_SIZE <= memory_size)
 			return;
 	}
-	/* Not started by the ROM, or its map is beyond mem= */
+	/* There is none, or it is in the way, or beyond mem= */
 	map = memblock_phys_alloc(QBUS_MAP_SIZE, QBUS_MAP_SIZE);
 	if (!map)
 		panic("No memory for the Q-bus map");
