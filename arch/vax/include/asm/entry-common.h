@@ -13,8 +13,7 @@
 static __always_inline void arch_exit_to_user_mode_prepare(struct pt_regs *regs,
 							   unsigned long ti_work)
 {
-	if (regs->pc - (unsigned long)user_cmpxchg_begun <
-	    user_cmpxchg_done - user_cmpxchg_begun)
+	if (inside_user_cmpxchg(regs))
 		regs->pc = USER_PAGE_CMPXCHG;
 }
 #define arch_exit_to_user_mode_prepare arch_exit_to_user_mode_prepare

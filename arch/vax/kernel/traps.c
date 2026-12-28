@@ -15,7 +15,9 @@
 #include <linux/sched/signal.h>
 #include <linux/sched/task_stack.h>
 #include <linux/syscalls.h>
+#include <linux/pagemap.h>
 #include <linux/uaccess.h>
+#include <asm/futex.h>
 #include <asm/setup.h>
 #include <asm/stacktrace.h>
 #include <asm/syscall.h>
@@ -246,11 +248,43 @@ static void trap_kernel(struct pt_regs *regs)
 	die("Exception in the kernel", regs, regs->vector);
 }
 
+/*
+ * A program that is single-stepped came into cmpxchg32 in the user page. It
+ * would start again after each step, see arch_exit_to_user_mode_prepare().
+ * So this step is the whole operation.
+ */
+static bool finish_user_cmpxchg(struct pt_regs *regs)
+{
+	u32 __user *p = (u32 __user *)regs->r[0];
+	u32 old = regs->r[1], value;
+	int error;
+
+	for (;;) {
+		pagefault_disable();
+		error = futex_atomic_cmpxchg_inatomic(&value, p, old, regs->r[2]);
+		pagefault_enable();
+		if (!error)
+			break;
+		if (get_user(value, p) ||
+		    (value == old && fault_in_safe_writeable((char __user *)p, sizeof(*p))))
+			return false;
+	}
+	regs->r[3] = value;
+	regs->pc = (unsigned long)user_cmpxchg_done;
+	return true;
+}
+
 static void trap_user(struct pt_regs *regs)
 {
-	void __user *pc = (void __user *)regs->pc;
+	void __user *pc;
 	int signal = SIGILL, code = ILL_ILLOPC;
 
+	if (regs->vector == SCB_TRACE && inside_user_cmpxchg(regs) &&
+	    !finish_user_cmpxchg(regs)) {
+		force_sig_fault(SIGSEGV, SEGV_ACCERR, (void __user *)regs->r[0]);
+		return;
+	}
+	pc = (void __user *)regs->pc;
 	switch (regs->vector) {
 	case SCB_RESOP:
 		code = ILL_ILLOPN;

@@ -65,14 +65,20 @@ const struct user_regset_view *task_user_regset_view(struct task_struct *task)
 	return &user_view;
 }
 
+/*
+ * With PSL_T the processor sets PSL_TP at the beginning of an instruction, and
+ * traps at the end if that is set. A system call finds both.
+ */
 void user_enable_single_step(struct task_struct *child)
 {
-	task_pt_regs(child)->psl |= PSL_T;
+	struct pt_regs *regs = task_pt_regs(child);
+
+	regs->psl = (regs->psl & ~PSL_TP) | PSL_T;
 }
 
 void user_disable_single_step(struct task_struct *child)
 {
-	task_pt_regs(child)->psl &= ~PSL_T;
+	task_pt_regs(child)->psl &= ~(PSL_T | PSL_TP);
 }
 
 void ptrace_disable(struct task_struct *child)

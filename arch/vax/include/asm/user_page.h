@@ -24,6 +24,13 @@ extern const char user_page_start[], user_page_end[];
 /* In cmpxchg32: after its first instruction, and after the one that stores */
 extern const char user_cmpxchg_begun[], user_cmpxchg_done[];
 
+struct pt_regs;
+
+/* In between, others may have changed the value. */
+#define inside_user_cmpxchg(regs)					\
+	((regs)->pc - (unsigned long)user_cmpxchg_begun <		\
+	 user_cmpxchg_done - user_cmpxchg_begun)
+
 #endif /* !__ASSEMBLER__ */
 
 #endif /* _ASM_VAX_USER_PAGE_H */
