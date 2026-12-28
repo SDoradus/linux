@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0
+config QBUS
+	bool "Q-bus"
+	default y
+	help
+	  The bus of the MicroVAX and its devices.

@@ -61,6 +61,10 @@
 #define EM_RISCV	243
 #endif
 
+#ifndef EM_VAX
+#define EM_VAX		75
+#endif
+
 #ifndef EM_LOONGARCH
 #define EM_LOONGARCH	258
 #endif
@@ -1277,6 +1281,7 @@ static int do_file(char const *const fname, void *addr)
 	case EM_ARM:
 	case EM_MICROBLAZE:
 	case EM_MIPS:
+	case EM_VAX:
 	case EM_XTENSA:
 		break;
 	default:

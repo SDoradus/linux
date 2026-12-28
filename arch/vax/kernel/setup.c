@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: GPL-2.0
+#include <linux/bug.h>
+#include <linux/init.h>
+#include <linux/initrd.h>
+#include <linux/memblock.h>
+#include <linux/mm.h>
+#include <linux/seq_file.h>
+#include <linux/string.h>
+#include <asm/ka655.h>
+#include <asm/pgtable.h>
+#include <asm/sections.h>
+#include <asm/setup.h>
+#include <asm/time.h>
+#include <asm/traps.h>
+#include <asm/uaccess.h>
+#include <asm/user_page.h>
+
+/* What VMB, the boot program in the ROM, leaves for us: offsets in its RPB */
+#define RPB_BOOT_FLAGS	0x30		/* from B/R5:flags */
+#define RPB_PAGES	0x4c		/* number of good pages, of 512 bytes */
+
+static u32 boot_flags __initdata;
+static unsigned long memory_size __initdata;
+
+/*
+ * Pages of system space for use before paging_init(), at the end of what
+ * head.S mapped
+ */
+#define EARLY_PROBE	(PAGE_OFFSET + BOOT_MAPPED - PAGE_SIZE)
+#define EARLY_BOARD	(EARLY_PROBE - BOARD_PAGES * PAGE_SIZE)
+#define EARLY_LIMIT	(EARLY_BOARD - PAGE_OFFSET)
+
+/* The largest memory a KA655 can have is 64 MB, simulators allow 512 MB. */
+#define MEMORY_MAX	0x20000000
+#define MEMORY_STEP	0x00100000
+
+static bool __init memory_answers(unsigned long phys)
+{
+	u32 v;
+
+	system_page_set(EARLY_PROBE, pfn_pte(PFN_DOWN(phys), PAGE_KERNEL));
+	mtpr(0, PR_TBIA);
+	return !vax_probe_readl((void __iomem *)EARLY_PROBE, &v);
+}
+
+/* Called by head.S. There are no vectors yet, nor a console. */
+void __init vax_early_init(unsigned long rpb_phys)
+{
+	const u8 *rpb = __va(rpb_phys);
+
+	/* The RPB may be where our vectors go. */
+	if (rpb_phys < BOOT_SPT && *(u32 *)(rpb + RPB_PAGES))
+		boot_flags = *(u32 *)(rpb + RPB_BOOT_FLAGS);
+
+	mtpr(4, PR_ASTLVL);			/* no asynchronous traps */
+	trap_init_early();
+
+	/* Quiet the disk controller we came from, before we use the memory. */
+	mtpr(0, PR_IORESET);
+	board_map(EARLY_BOARD);
+	board_clear_errors();
+	start_counter();
+
+	for (memory_size = MEMORY_STEP; memory_size < MEMORY_MAX;
+	     memory_size += MEMORY_STEP)
+		if (!memory_answers(memory_size))
+			break;
+}
+
+/* The Q-bus sees memory through a table that is itself in memory. */
+static void __init reserve_qbus_map(void)
+{
+	phys_addr_t map = __raw_readl(cqbic + CQBIC_MBR) & MBR_ADDRESS;
+
+	if (map && map + QBUS_MAP_SIZE <= memory_size) {
+		memblock_reserve(map, QBUS_MAP_SIZE);
+		return;
+	}
+	/* Not started by the ROM */
+	map = memblock_phys_alloc(QBUS_MAP_SIZE, QBUS_MAP_SIZE);
+	if (!map)
+		panic("No memory for the Q-bus map");
+	memset(__va(map), 0, QBUS_MAP_SIZE);
+	__raw_writel(map, cqbic + CQBIC_MBR);
+}
+
+static void __init setup_memory(void)
+{
+	memblock_add(0, memory_size);
+	memblock_reserve(0, __pa(USER_PAGE) + PAGE_SIZE);
+	memblock_reserve(BOOT_SPT, BOOT_MAPPED / HWPAGE_SIZE * 4);
+	memblock_reserve(__pa(_text), _end - _text);
+	memblock_set_current_limit(min(memory_size, EARLY_LIMIT));
+
+	if (IS_ENABLED(CONFIG_BLK_DEV_INITRD) && boot_params.initrd_size) {
+		initrd_start = (unsigned long)__va(boot_params.initrd_start);
+		initrd_end = initrd_start + boot_params.initrd_size;
+		memblock_reserve(boot_params.initrd_start, boot_params.initrd_size);
+	}
+	reserve_qbus_map();
+}
+
+static void __init setup_user_page(void)
+{
+	memcpy((void *)USER_PAGE, user_page_start, user_page_end - user_page_start);
+}
+
+void __init setup_arch(char **cmdline_p)
+{
+	if (IS_ENABLED(CONFIG_EARLY_PRINTK))
+		early_console_init();
+
+	setup_initial_init_mm(_stext, _etext, _edata, _end);
+
+	if (boot_params.cmdline[0])
+		strscpy(boot_command_line, boot_params.cmdline, COMMAND_LINE_SIZE);
+	else
+		strscpy(boot_command_line, CONFIG_CMDLINE, COMMAND_LINE_SIZE);
+	if (boot_flags & 2)			/* B/R5:2, as BSD has it */
+		strlcat(boot_command_line, " single", COMMAND_LINE_SIZE);
+	*cmdline_p = boot_command_line;
+	parse_early_param();
+
+	setup_memory();
+	setup_user_page();
+	paging_init();
+}
+
+static int show_cpuinfo(struct seq_file *m, void *v)
+{
+	seq_printf(m, "machine\t\t: MicroVAX 3900 (KA655)\n"
+		   "cpu\t\t: CVAX\n"
+		   "sid\t\t: %08lx\n", mfpr(PR_SID));
+	return 0;
+}
+
+static void *c_start(struct seq_file *m, loff_t *pos)
+{
+	return *pos ? NULL : (void *)1;
+}
+
+static void *c_next(struct seq_file *m, void *v, loff_t *pos)
+{
+	++*pos;
+	return NULL;
+}
+
+static void c_stop(struct seq_file *m, void *v)
+{
+}
+
+const struct seq_operations cpuinfo_op = {
+	.start	= c_start,
+	.next	= c_next,
+	.stop	= c_stop,
+	.show	= show_cpuinfo,
+};
