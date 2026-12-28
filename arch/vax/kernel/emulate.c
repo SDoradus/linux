@@ -14,6 +14,7 @@
  */
 #include <linux/bitops.h>
 #include <linux/mm.h>
+#include <linux/pagemap.h>
 #include <linux/ptrace.h>
 #include <linux/sched/signal.h>
 #include <linux/uaccess.h>
@@ -97,6 +98,31 @@ static u8 fetch_byte(struct emulation *e, u32 from)
 	return byte;
 }
 
+/*
+ * The handler of a SIGSEGV may repair the memory and go back to the
+ * instruction, which then begins again. So where it changes what it has read, or
+ * may have, look at all of the memory first.
+ */
+static void can_store(struct emulation *e, u32 to, u32 n)
+{
+	unsigned long left = 0;
+
+	if (n)
+		left = fault_in_safe_writeable((const char __user *)to, n);
+	if (left)
+		bad_address(e, to + n - left);
+}
+
+static void can_fetch(struct emulation *e, u32 from, u32 n)
+{
+	unsigned long left = 0;
+
+	if (n)
+		left = fault_in_readable((const char __user *)from, n);
+	if (left)
+		bad_address(e, from + n - left);
+}
+
 static void store(struct emulation *e, u32 to, const void *from, u32 n)
 {
 	unsigned long left;
@@ -142,6 +168,8 @@ static void move_translated(struct emulation *e, const u32 *op)
 
 	if (both)
 		fetch(e, table, op[3], sizeof(table));
+	can_fetch(e, from, both);
+	can_store(e, to, m);
 	for (at = 0; at < both && !e->signal; at += piece) {
 		/* The strings may overlap: begin at the end that is safe. */
 		u32 where = at;
@@ -334,6 +362,9 @@ static void put_packed(struct emulation *e, struct decimal *d, u32 n, u32 to, bo
 	buf[n / 2] = d->minus ? 13 : 12;
 	for (u32 i = 0; i < n; i++)
 		buf[n / 2 - (i + 1) / 2] |= i % 2 ? d->digit[i] : d->digit[i] << 4;
+	/* This is often one of the operands. */
+	if (offset_in_page(to) + n / 2 >= PAGE_SIZE)
+		can_store(e, to, n / 2 + 1);
 	store(e, to, buf, n / 2 + 1);
 }
 
