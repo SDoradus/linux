@@ -8,7 +8,9 @@
  * the instruction had just been executed, or had caused a fault. Unlike real
  * ones, these do not stop half way with "first part done" for a page fault or
  * an interrupt; the kernel handles both in between. Only a fatal signal ends
- * them early.
+ * them early, others wait.
+ *
+ * A program can also go to the user page by itself, with anything on its stack.
  */
 #include <linux/bitops.h>
 #include <linux/mm.h>
@@ -60,11 +62,23 @@ static void bad_address(struct emulation *e, unsigned long address)
 	fail(e, SIGSEGV, code, address);
 }
 
+/*
+ * A program can make some of these take very long. All loops fetch or store
+ * something, and end after fail(), so this is the place to see to that.
+ */
+static bool cannot_go_on(struct emulation *e)
+{
+	cond_resched();
+	if (fatal_signal_pending(current))
+		fail(e, SIGKILL, SI_KERNEL, 0);
+	return e->signal;
+}
+
 static void fetch(struct emulation *e, void *to, u32 from, u32 n)
 {
 	unsigned long left;
 
-	if (e->signal) {
+	if (cannot_go_on(e)) {
 		memset(to, 0, n);
 		return;
 	}
@@ -87,7 +101,7 @@ static void store(struct emulation *e, u32 to, const void *from, u32 n)
 {
 	unsigned long left;
 
-	if (e->signal)
+	if (cannot_go_on(e))
 		return;
 	left = copy_to_user((void __user *)to, from, n);
 	if (left)
@@ -99,13 +113,6 @@ static void store_byte(struct emulation *e, u32 to, u8 byte)
 	store(e, to, &byte, 1);
 }
 
-/* For loops that a program can make as long as it likes */
-static bool interrupted(struct emulation *e)
-{
-	cond_resched();
-	return e->signal || fatal_signal_pending(current);
-}
-
 static u32 sign_and_zero(u32 v)
 {
 	return ((s32)v < 0 ? PSL_N : 0) | (v ? 0 : PSL_Z);
@@ -113,7 +120,12 @@ static u32 sign_and_zero(u32 v)
 
 /* ---- strings of characters ---- */
 
-#define PIECE	64
+/*
+ * The operands come from the program's stack. The processor puts lengths there
+ * as longwords with zeros above; a program that does it itself, whatever.
+ */
+#define LENGTH(operand)	((u16)(operand))
+#define PIECE		64
 
 static u32 compare_lengths(u32 n, u32 m)
 {
@@ -124,7 +136,7 @@ static u32 compare_lengths(u32 n, u32 m)
 /* MOVTC: move through a table, and fill the rest */
 static void move_translated(struct emulation *e, const u32 *op)
 {
-	u32 n = op[0], from = op[1], m = op[4], to = op[5];
+	u32 n = LENGTH(op[0]), from = op[1], m = LENGTH(op[4]), to = op[5];
 	u32 both = min(n, m), at, piece;
 	u8 table[256], buf[PIECE];
 
@@ -159,7 +171,7 @@ static void move_translated(struct emulation *e, const u32 *op)
 /* MOVTUC: move through a table until something becomes the escape character */
 static void move_translated_until(struct emulation *e, const u32 *op)
 {
-	u32 n = op[0], from = op[1], m = op[4], to = op[5];
+	u32 n = LENGTH(op[0]), from = op[1], m = LENGTH(op[4]), to = op[5];
 	u32 both = min(n, m), at = 0;
 	bool escaped = false;
 	u8 table[256], buf[PIECE];
@@ -192,19 +204,17 @@ static void move_translated_until(struct emulation *e, const u32 *op)
 /* MATCHC: find one string in another */
 static void match(struct emulation *e, const u32 *op)
 {
-	u32 n = op[0], object = op[1], m = op[2], string = op[3];
+	u32 n = LENGTH(op[0]), object = op[1], m = LENGTH(op[2]), string = op[3];
 	bool found = !n;
 	u32 at = 0;
 	u8 first;
 
 	if (n <= m && n) {
 		first = fetch_byte(e, object);
-		for (; at + n <= m && !found; at++) {
+		for (; at + n <= m && !found && !e->signal; at++) {
 			u8 a[PIECE], b[PIECE];
 			u32 same, piece;
 
-			if (!(at % 256) && interrupted(e))
-				return;
 			if (fetch_byte(e, string + at) != first)
 				continue;
 			for (same = 0; same < n && !e->signal; same += piece) {
@@ -228,7 +238,7 @@ static void match(struct emulation *e, const u32 *op)
 
 static void crc(struct emulation *e, const u32 *op)
 {
-	u32 sum = op[1], n = op[2], from = op[3], piece;
+	u32 sum = op[1], n = LENGTH(op[2]), from = op[3], piece;
 	u32 table[16];
 	u8 buf[PIECE];
 
@@ -731,7 +741,7 @@ static void edit(struct emulation *e, const u32 *op)
 {
 	struct edit d = { .e = e, .total = op[0], .left = op[0], .to = op[3],
 			  .fill = ' ', .sign = ' ' };
-	u32 pattern = op[2], steps = 0;
+	u32 pattern = op[2];
 	u8 operator;
 
 	if (!good_length(e, op[0]))
@@ -743,8 +753,6 @@ static void edit(struct emulation *e, const u32 *op)
 		d.sign = '-';
 	}
 	while ((operator = fetch_byte(e, pattern))) {
-		if (!(++steps % 256) && interrupted(e))
-			return;
 		pattern++;
 		switch (operator) {
 		case 0x01:				/* EO$END_FLOAT */
@@ -859,7 +867,7 @@ void emulate_instruction(struct pt_regs *regs)
 		memcpy(regs, r, sizeof(r));
 	else
 		regs->pc = f.pc;
-	if (e.signal)
+	if (e.signal && !fatal_signal_pending(current))
 		force_sig_fault(e.signal, e.code,
 				(void __user *)(e.signal == SIGSEGV ? e.address : regs->pc));
 }
