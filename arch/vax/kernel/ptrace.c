@@ -3,6 +3,7 @@
 #include <linux/ptrace.h>
 #include <linux/regset.h>
 #include <linux/sched/task_stack.h>
+#include <asm/syscall.h>
 
 static int genregs_get(struct task_struct *target, const struct user_regset *regset,
 		       struct membuf to)
@@ -12,7 +13,8 @@ static int genregs_get(struct task_struct *target, const struct user_regset *reg
 	/* r0 to r11, AP, FP and SP lie as in struct user_regs_struct. */
 	membuf_write(&to, regs->r, 15 * sizeof(unsigned long));
 	membuf_store(&to, regs->pc);
-	return membuf_store(&to, regs->psl);
+	membuf_store(&to, regs->psl);
+	return membuf_store(&to, (unsigned long)syscall_get_nr(target, task_pt_regs(target)));
 }
 
 static int genregs_set(struct task_struct *target, const struct user_regset *regset,
@@ -26,12 +28,17 @@ static int genregs_set(struct task_struct *target, const struct user_regset *reg
 	memcpy(&u, regs->r, 15 * sizeof(unsigned long));
 	u.pc = regs->pc;
 	u.psl = regs->psl;
+	u.orig_r0 = syscall_get_nr(target, regs);
 	ret = user_regset_copyin(&pos, &count, &kbuf, &ubuf, &u, 0, sizeof(u));
 	if (ret)
 		return ret;
 	memcpy(regs->r, &u, 15 * sizeof(unsigned long));
 	regs->pc = u.pc;
 	regs->psl = (u.psl & PSL_USER_MASK) | PSL_USER;
+	if (u.orig_r0 == -1)
+		forget_syscall(regs);
+	else
+		resume_syscall(regs, u.orig_r0);
 	return 0;
 }
 

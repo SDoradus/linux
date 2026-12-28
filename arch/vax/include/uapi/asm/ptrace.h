@@ -9,7 +9,10 @@
 
 /*
  * The registers as debuggers and core dumps see them (NT_PRSTATUS), in the
- * order of their numbers.
+ * order of their numbers. orig_r0 is the number of the system call that the
+ * program is in, or -1. If a signal interrupted one that is to be repeated, a
+ * debugger that makes the program do something else sets it to -1, and later
+ * back.
  */
 struct user_regs_struct {
 	unsigned long r[12];		/* r0 to r11 */
@@ -18,6 +21,7 @@ struct user_regs_struct {
 	unsigned long sp;
 	unsigned long pc;
 	unsigned long psl;
+	unsigned long orig_r0;
 };
 
 #endif /* __ASSEMBLER__ */

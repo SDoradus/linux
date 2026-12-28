@@ -22,6 +22,13 @@ static inline void forget_syscall(struct pt_regs *regs)
 	regs->vector = 0;
 }
 
+/* For a debugger that has made it do something else in between */
+static inline void resume_syscall(struct pt_regs *regs, int nr)
+{
+	regs->vector = SCB_CHMK;
+	regs->code = nr;
+}
+
 static inline int syscall_get_nr(struct task_struct *task, struct pt_regs *regs)
 {
 	return in_syscall(regs) ? regs->code : -1;
