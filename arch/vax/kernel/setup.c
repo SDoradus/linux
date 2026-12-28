@@ -112,13 +112,16 @@ static void __init reserve_qbus_map(void)
 	phys_addr_t bitmap = map - ROM_VARIABLES -
 			     PAGE_ALIGN(memory_size / HWPAGE_SIZE / 8);
 
-	if (map && map + QBUS_MAP_SIZE <= memory_size) {
+	if (map) {
 		if (rom_bitmap && rom_bitmap < bitmap && bitmap - rom_bitmap < SZ_64K)
 			bitmap = PAGE_ALIGN_DOWN(rom_bitmap);
-		memblock_reserve(bitmap, map + QBUS_MAP_SIZE - bitmap);
-		return;
+		/* mem= may keep us away from all of it, or from a part. */
+		if (bitmap < memory_size)
+			memblock_reserve(bitmap, min(map + QBUS_MAP_SIZE, memory_size) - bitmap);
+		if (map + QBUS_MAP_SIZE <= memory_size)
+			return;
 	}
-	/* Not started by the ROM, or mem= keeps us away from there */
+	/* Not started by the ROM, or its map is beyond mem= */
 	map = memblock_phys_alloc(QBUS_MAP_SIZE, QBUS_MAP_SIZE);
 	if (!map)
 		panic("No memory for the Q-bus map");
