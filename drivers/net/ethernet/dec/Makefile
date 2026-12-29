@@ -4,3 +4,4 @@
 #
 
 obj-$(CONFIG_NET_TULIP) += tulip/
+obj-$(CONFIG_DELQA) += delqa.o
