@@ -1504,6 +1504,10 @@ static int shmem_unuse_swap_entries(struct inode *inode,
 		if (error == -ENOMEM)
 			break;
 		error = 0;
+
+		/* As in unuse_pte_range() */
+		if (signal_pending(current))
+			return -ERESTARTSYS;
 	}
 	return error ? error : ret;
 }

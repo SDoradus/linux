@@ -2343,6 +2343,13 @@ static int unuse_pte_range(struct vm_area_struct *vma, pmd_t *pmd,
 		folio_free_swap(folio);
 		folio_unlock(folio);
 		folio_put(folio);
+
+		/*
+		 * The OOM killer chooses swapoff first. Do not go on then and
+		 * use up the reserves: a whole page table can be too much.
+		 */
+		if (signal_pending(current))
+			return -ERESTARTSYS;
 	} while (addr += PAGE_SIZE, addr != end);
 
 	if (pte)
