@@ -2008,9 +2008,12 @@ static unsigned long shrink_inactive_list(unsigned long nr_to_scan,
 		stalled = true;
 		reclaim_throttle(pgdat, VMSCAN_THROTTLE_ISOLATED);
 
-		/* We are about to die and free our memory. Return now. */
+		/*
+		 * We are about to die and free our memory. Return now, but do
+		 * not claim any progress: we may need the reserves to exit.
+		 */
 		if (fatal_signal_pending(current))
-			return SWAP_CLUSTER_MAX;
+			return 0;
 	}
 
 	lru_add_drain();
