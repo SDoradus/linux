@@ -1620,6 +1620,16 @@ config SERIAL_ESP32_ACM
 	  snippet may be used:
 	    earlycon=esp32s3acm,mmio32,0x60038000
 
+config SERIAL_VAX_CONSOLE
+	bool "VAX console terminal"
+	depends on VAX
+	default y
+	select SERIAL_CORE
+	select SERIAL_CORE_CONSOLE
+	help
+	  The serial line that belongs to the processor of a VAX, and where
+	  its console program talks. It is ttyS0.
+
 endmenu
 
 config SERIAL_MCTRL_GPIO
