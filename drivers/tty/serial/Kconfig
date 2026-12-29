@@ -1620,6 +1620,17 @@ config SERIAL_ESP32_ACM
 	  snippet may be used:
 	    earlycon=esp32s3acm,mmio32,0x60038000
 
+config SERIAL_DZQ11
+	tristate "DZ11, DZV11 and DZQ11 terminal lines"
+	depends on QBUS
+	select SERIAL_CORE
+	help
+	  Boards with four or eight serial lines for the Q-bus of a MicroVAX.
+	  The lines are /dev/ttyDZ0, /dev/ttyDZ1 and so on.
+
+	  To compile this driver as a module, choose M here: the module will be
+	  called dzq11.
+
 config SERIAL_VAX_CONSOLE
 	bool "VAX console terminal"
 	depends on VAX
