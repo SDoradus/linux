@@ -1880,7 +1880,7 @@ static void n_tty_close(struct tty_struct *tty)
 		n_tty_packet_mode_flush(tty);
 
 	down_write(&tty->termios_rwsem);
-	vfree(ldata);
+	kvfree(ldata);
 	tty->disc_data = NULL;
 	up_write(&tty->termios_rwsem);
 }
@@ -1899,6 +1899,9 @@ static int n_tty_open(struct tty_struct *tty)
 
 	/* Currently a malloc failure here can panic */
 	ldata = vzalloc(sizeof(*ldata));
+	/* On small machines a user can fill the vmalloc area. Let root log in. */
+	if (!ldata)
+		ldata = kzalloc(sizeof(*ldata), GFP_KERNEL);
 	if (!ldata)
 		return -ENOMEM;
 
