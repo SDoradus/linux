@@ -5,6 +5,7 @@
  * rt_sigreturn.
  */
 #include <linux/entry-common.h>
+#include <linux/ptrace.h>
 #include <linux/signal.h>
 #include <linux/syscalls.h>
 #include <linux/uaccess.h>
@@ -27,6 +28,7 @@ struct rt_sigframe {
 
 static int restore_sigcontext(struct pt_regs *regs, struct sigcontext __user *usc)
 {
+	unsigned long trace = PSL_TP;
 	struct sigcontext sc;
 
 	if (__copy_from_user(&sc, usc, sizeof(sc)))
@@ -36,7 +38,14 @@ static int restore_sigcontext(struct pt_regs *regs, struct sigcontext __user *us
 	regs->fp = sc.sc_fp;
 	regs->sp = sc.sc_sp;
 	regs->pc = sc.sc_pc;
-	regs->psl = (sc.sc_psl & PSL_USER_MASK) | PSL_USER;
+	/*
+	 * A trap can be pending from before the signal, or for this system
+	 * call. And a debugger may have asked for a step since the call began.
+	 */
+	if (current->ptrace)
+		trace |= PSL_T;
+	regs->psl = (sc.sc_psl & (PSL_USER_MASK | PSL_TP)) | PSL_USER |
+		    (regs->psl & trace);
 	return 0;
 }
 
@@ -122,6 +131,9 @@ static void handle_signal(struct ksignal *ksig, struct pt_regs *regs)
 	sigset_t *oldset = sigmask_to_save();
 	bool stepping = regs->psl & PSL_T;
 
+	/* That was the debugger, and it may not want steps after the handler. */
+	if (stepping && current->ptrace)
+		user_disable_single_step(current);
 	/* The handler may go on with the context by itself, without rt_sigreturn. */
 	restart_user_cmpxchg(regs);
 	signal_setup_done(setup_rt_frame(ksig, oldset, regs), ksig, stepping);
