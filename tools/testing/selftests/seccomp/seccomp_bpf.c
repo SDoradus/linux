@@ -158,6 +158,8 @@ struct seccomp_data {
 #  define __NR_seccomp 372
 # elif defined(__mc68000__)
 #  define __NR_seccomp 380
+# elif defined(__vax__)
+#  define __NR_seccomp 277
 # else
 #  warning "seccomp syscall number unknown for this architecture"
 #  define __NR_seccomp 0xffff
@@ -1866,6 +1868,10 @@ TEST_F(TRACE_poke, getpid_runs_normally)
 # define ARCH_REGS		struct user_regs_struct
 # define SYSCALL_NUM(_regs)	(_regs).orig_d0
 # define SYSCALL_RET(_regs)	(_regs).d0
+#elif defined(__vax__)
+# define ARCH_REGS		struct user_regs_struct
+# define SYSCALL_NUM(_regs)	(_regs).orig_r0
+# define SYSCALL_RET(_regs)	(_regs).r[0]
 #else
 # error "Do not know how to find your architecture's registers and syscalls"
 #endif
