@@ -13,3 +13,15 @@ config BLK_DEV_MSCP
 
 	  To compile this driver as a module, choose M here: the module will be
 	  called mscp_disk.
+
+config MSCP_TAPE
+	tristate "DEC TMSCP tapes"
+	depends on QBUS
+	select UQSSP
+	help
+	  Tape drives on a controller that speaks DEC's Tape Mass Storage
+	  Control Protocol, such as the TK50 on a TQK50 and the TK70 on a
+	  TQK70. The tape is /dev/mt0, or /dev/nmt0 to not rewind it on close.
+
+	  To compile this driver as a module, choose M here: the module will be
+	  called mscp_tape.
