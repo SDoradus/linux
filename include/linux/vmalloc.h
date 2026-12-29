@@ -14,6 +14,15 @@
 
 #include <asm/vmalloc.h>
 
+/*
+ * Kernel stacks may have a part of their own directly below VMALLOC_START, so
+ * that fork() still works when there is no space left in the rest.
+ */
+#ifndef VMAP_STACK_START
+#define VMAP_STACK_START	VMALLOC_START
+#define VMAP_STACK_END		VMALLOC_END
+#endif
+
 struct vm_area_struct;		/* vma defining user mapping in mm_types.h */
 struct notifier_block;		/* in notifier.h */
 struct iov_iter;		/* in uio.h */
@@ -283,7 +292,7 @@ int register_vmap_purge_notifier(struct notifier_block *nb);
 int unregister_vmap_purge_notifier(struct notifier_block *nb);
 
 #ifdef CONFIG_MMU
-#define VMALLOC_TOTAL (VMALLOC_END - VMALLOC_START)
+#define VMALLOC_TOTAL (VMALLOC_END - VMAP_STACK_START)
 
 unsigned long vmalloc_nr_pages(void);
 

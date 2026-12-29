@@ -309,8 +309,9 @@ static int alloc_thread_stack_node(struct task_struct *tsk, int node)
 		return 0;
 	}
 
-	stack = __vmalloc_node(THREAD_SIZE, THREAD_ALIGN,
-				     GFP_VMAP_STACK,
+	stack = __vmalloc_node_range(THREAD_SIZE, THREAD_ALIGN,
+				     VMAP_STACK_START, VMAP_STACK_END,
+				     GFP_VMAP_STACK, PAGE_KERNEL, 0,
 				     node, __builtin_return_address(0));
 	if (!stack)
 		return -ENOMEM;
