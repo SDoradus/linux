@@ -561,15 +561,12 @@ static bool memcg_vmstats_needs_flush(struct memcg_vmstats *vmstats)
 		MEMCG_CHARGE_BATCH * num_online_cpus();
 }
 
-static inline void memcg_rstat_updated(struct mem_cgroup *memcg, int val,
-				       int cpu)
+static noinline void __memcg_rstat_updated(struct mem_cgroup *memcg, int val,
+					   int cpu)
 {
 	struct memcg_vmstats_percpu __percpu *statc_pcpu;
 	struct memcg_vmstats_percpu *statc;
 	unsigned int stats_updates;
-
-	if (!val)
-		return;
 
 	__css_rstat_updated(&memcg->css, cpu);
 	statc_pcpu = memcg->vmstats_percpu;
@@ -591,6 +588,20 @@ static inline void memcg_rstat_updated(struct mem_cgroup *memcg, int val,
 		stats_updates = this_cpu_xchg(statc_pcpu->stats_updates, 0);
 		atomic_add(stats_updates, &statc->vmstats->stats_updates);
 	}
+}
+
+static __always_inline void memcg_rstat_updated(struct mem_cgroup *memcg,
+						int val, int cpu)
+{
+	if (!val)
+		return;
+
+	/* Most of the time it is known already that there is a lot to flush. */
+	if (llist_on_list(&per_cpu_ptr(memcg->css.rstat_cpu, cpu)->lnode) &&
+	    memcg_vmstats_needs_flush(memcg->vmstats))
+		return;
+
+	__memcg_rstat_updated(memcg, val, cpu);
 }
 
 static void __mem_cgroup_flush_stats(struct mem_cgroup *memcg, bool force)
