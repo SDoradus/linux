@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config QBUS
+	bool "Q22-bus support"
+	default y
+	select IOMMU_HELPER
+	select NEED_SG_DMA_LENGTH
+	help
+	  The Q22-bus is the I/O bus of the MicroVAX. Disks, tapes and the
+	  Ethernet controller are on it, so say Y.
+
+	  Devices are looked for at their standard addresses. Others can be
+	  named on the kernel command line, see arch/vax/qbus/qbus.c.
