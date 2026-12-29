@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config UQSSP
+	tristate
+
+config BLK_DEV_MSCP
+	tristate "DEC MSCP disks"
+	depends on QBUS
+	select UQSSP
+	help
+	  Disks on a controller that speaks DEC's Mass Storage Control
+	  Protocol, such as the RQDX3 and the KDA50 of a MicroVAX.
+	  The disks are /dev/ra0, /dev/ra1 and so on.
+
+	  To compile this driver as a module, choose M here: the module will be
+	  called mscp_disk.
