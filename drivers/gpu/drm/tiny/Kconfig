@@ -98,6 +98,21 @@ config DRM_PIXPAPER
 
 	  If M is selected, the module will be built as pixpaper.ko.
 
+config DRM_VCB02
+	tristate "DEC VCB02 (QDSS) display"
+	depends on DRM && QBUS
+	select DRM_CLIENT_SELECTION
+	select DRM_GEM_SHMEM_HELPER
+	select DRM_KMS_HELPER
+	select SERIO
+	help
+	  The colour display of the VAXstation II/GPX, 3200 and 3500, a board
+	  for the Q22-bus: 1024 by 864 dots in 16 or 256 colours. The
+	  keyboard and the mouse are connected to it, too; say Y or M to
+	  KEYBOARD_LKKBD and MOUSE_VSXXXAA for those.
+
+	  If M is selected the module will be called vcb02.
+
 config TINYDRM_HX8357D
 	tristate "DRM support for HX8357D display panels"
 	depends on DRM && SPI
