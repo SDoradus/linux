@@ -134,9 +134,11 @@
 #define CMD_RASTER	0x02C0
 #define CMD_PIXELS_IN	0x07A0		/* a word for each; logic function 3 */
 #define CMD_DST		0x0400
+#define CMD_SRC1	0x0800
 #define CMD_BANK_B	0x0004
 #define MODE_WRITE	0x0080
 #define UNITY		0x1FFF
+#define SCALE_MOST	8		/* times larger; the engine could do more */
 
 /* Vipers: their registers, and one value or a bit for each plane (Z) */
 #define VIP_SCROLL_CS	0x40
@@ -153,6 +155,7 @@
 #define VIP_LEFT_MASK	0x8C
 #define VIP_RIGHT_MASK	0x8D
 #define VIP_OPERANDS	0x90		/* banks A and B, of source 1, 2 and destination */
+#define VIP_SRC1_B	0x94
 #define VIP_Z_BACK	0xAC
 #define VIP_Z_FORE	0xA4
 
@@ -345,7 +348,7 @@ static void set_colours_for_pixels(struct vcb02 *v)
 	viper_write(v, VIP_Z_BACK, 0);
 }
 
-static int clear_bitmap(struct vcb02 *v)
+static int clear_rows(struct vcb02 *v, unsigned int rows)
 {
 	viper_write(v, VIP_SOURCE, 0xFFFF);
 	viper_write(v, VIP_MASK_1, 0xFFFF);
@@ -353,9 +356,43 @@ static int clear_bitmap(struct vcb02 *v)
 	viper_write(v, VIP_Z_BACK, 0);
 	if (engine_wait(v, ST_IDLE))
 		return -EIO;
-	set_rectangle(v, 0, 0, WIDTH, BITMAP_ROWS);
+	set_rectangle(v, 0, 0, WIDTH, rows);
 	engine_write(v, ADD_COMMAND, CMD_RASTER | CMD_DST | CMD_BANK_B);
 	return engine_wait(v, ST_IDLE);
+}
+
+/*
+ * How far the engine goes in the source for each dot, in parts of 8192, less
+ * one. Rounded up, so that three times is three dots for each and not four.
+ */
+static u16 scale_for(unsigned int from, unsigned int to)
+{
+	return DIV_ROUND_UP(from * (UNITY + 1), to) - 1;
+}
+
+/* Copies the picture that is below the screen to its place there, larger. */
+static int enlarge(struct vcb02 *v, unsigned int width, unsigned int height,
+		   const struct drm_rect *to)
+{
+	int err;
+
+	viper_write(v, VIP_MASK_1, 0xFFFF);
+	viper_write(v, VIP_Z_FORE, 0xFF);
+	viper_write(v, VIP_Z_BACK, 0);
+	if (engine_wait(v, ST_IDLE))
+		return -EIO;
+	set_rectangle(v, to->x1, to->y1, drm_rect_width(to), drm_rect_height(to));
+	engine_write(v, ADD_SRC1_X, 0);
+	engine_write(v, ADD_SRC1_Y, HEIGHT);
+	engine_write(v, ADD_SRC1_DX, width);
+	engine_write(v, ADD_SRC1_DY, height);
+	engine_write(v, ADD_FAST_SCALE, scale_for(width, drm_rect_width(to)));
+	engine_write(v, ADD_SLOW_SCALE, scale_for(height, drm_rect_height(to)));
+	engine_write(v, ADD_COMMAND, CMD_RASTER | CMD_SRC1 | CMD_DST | CMD_BANK_B);
+	err = engine_wait(v, ST_IDLE);
+	engine_write(v, ADD_FAST_SCALE, UNITY);
+	engine_write(v, ADD_SLOW_SCALE, UNITY);
+	return err;
 }
 
 /* Ends a transfer, and clears its errors. */
@@ -416,8 +453,9 @@ static irqreturn_t dma_interrupt(int irq, void *data)
 }
 
 /* Sends a part of the picture that is in memory, in pieces. */
+/* Sends a part of the picture, whose first dot belongs at x, y. */
 static void send_rectangle(struct vcb02 *v, struct drm_plane_state *state,
-			   struct drm_rect *clip)
+			   struct drm_rect *clip, unsigned int x, unsigned int y)
 {
 	struct drm_shadow_plane_state *shadow = to_drm_shadow_plane_state(state);
 	const struct drm_framebuffer *fb = state->fb;
@@ -442,8 +480,8 @@ static void send_rectangle(struct vcb02 *v, struct drm_plane_state *state,
 			for (i = 0; i < width * height; i++)
 				p[i] = v->nearest[p[i]];
 		}
-		if (send_pixels(v, part.x1 - (state->src.x1 >> 16) + state->dst.x1,
-				part.y1 - (state->src.y1 >> 16) + state->dst.y1,
+		if (send_pixels(v, part.x1 - (state->src.x1 >> 16) + x,
+				part.y1 - (state->src.y1 >> 16) + y,
 				width, height))
 			return;
 	}
@@ -533,17 +571,33 @@ static const struct drm_display_mode the_mode = {
 	DRM_MODE_INIT(60, WIDTH, HEIGHT, 0, 0)
 };
 
+static bool is_scaled(const struct drm_plane_state *state)
+{
+	return drm_rect_width(&state->src) >> 16 != drm_rect_width(&state->dst) ||
+	       drm_rect_height(&state->src) >> 16 != drm_rect_height(&state->dst);
+}
+
 static int primary_check(struct drm_plane *plane, struct drm_atomic_state *state)
 {
 	struct drm_plane_state *new = drm_atomic_get_new_plane_state(state, plane);
 	struct drm_crtc_state *crtc_state = NULL;
+	int err;
 
 	if (new->crtc)
 		crtc_state = drm_atomic_get_new_crtc_state(state, new->crtc);
-	return drm_atomic_helper_check_plane_state(new, crtc_state,
-						   DRM_PLANE_NO_SCALING,
-						   DRM_PLANE_NO_SCALING,
-						   false, false);
+	err = drm_atomic_helper_check_plane_state(new, crtc_state,
+						  DRM_PLANE_NO_SCALING / SCALE_MOST,
+						  DRM_PLANE_NO_SCALING,
+						  true, false);
+	if (err || !new->visible)
+		return err;
+	if ((new->src.x1 | new->src.y1 | new->src.x2 | new->src.y2) & 0xFFFF)
+		return -EINVAL;
+	/* The engine enlarges it from below the screen. */
+	if (is_scaled(new) &&
+	    drm_rect_height(&new->src) >> 16 > BITMAP_ROWS - HEIGHT)
+		return -EINVAL;
+	return 0;
 }
 
 static void primary_update(struct drm_plane *plane, struct drm_atomic_state *state)
@@ -553,8 +607,9 @@ static void primary_update(struct drm_plane *plane, struct drm_atomic_state *sta
 	struct drm_plane_state *new = drm_atomic_get_new_plane_state(state, plane);
 	struct drm_crtc_state *crtc_state;
 	struct drm_atomic_helper_damage_iter iter;
-	struct drm_rect damage;
-	bool all = false;
+	struct drm_rect damage, src;
+	bool scaled, changed = false, all = false;
+	unsigned int x, y;
 	int idx;
 
 	if (!new->fb || !new->visible || !drm_dev_enter(plane->dev, &idx))
@@ -567,14 +622,33 @@ static void primary_update(struct drm_plane *plane, struct drm_atomic_state *sta
 		all = v->planes < 8 || !old->fb || old->fb->format != new->fb->format;
 	}
 
+	/*
+	 * Around a smaller picture everything has the colour 0, which is black
+	 * in most palettes.
+	 */
+	if (!old->fb || !old->visible || !drm_rect_equals(&old->dst, &new->dst)) {
+		all = true;
+		if (drm_rect_width(&new->dst) < WIDTH ||
+		    drm_rect_height(&new->dst) < HEIGHT)
+			clear_rows(v, HEIGHT);
+	}
+
+	drm_rect_fp_to_int(&src, &new->src);
+	scaled = is_scaled(new);
+	x = scaled ? 0 : new->dst.x1;
+	y = scaled ? HEIGHT : new->dst.y1;
 	if (all) {
-		drm_rect_fp_to_int(&damage, &new->src);
-		send_rectangle(v, new, &damage);
+		send_rectangle(v, new, &src, x, y);
+		changed = true;
 	} else {
 		drm_atomic_helper_damage_iter_init(&iter, old, new);
-		drm_atomic_for_each_plane_damage(&iter, &damage)
-			send_rectangle(v, new, &damage);
+		drm_atomic_for_each_plane_damage(&iter, &damage) {
+			send_rectangle(v, new, &damage, x, y);
+			changed = true;
+		}
 	}
+	if (scaled && changed)
+		enlarge(v, drm_rect_width(&src), drm_rect_height(&src), &new->dst);
 	drm_dev_exit(idx);
 }
 
@@ -698,9 +772,9 @@ static int init_display(struct vcb02 *v)
 	err = drmm_mode_config_init(drm);
 	if (err)
 		return err;
-	drm->mode_config.min_width = WIDTH;
+	drm->mode_config.min_width = 1;
 	drm->mode_config.max_width = WIDTH;
-	drm->mode_config.min_height = HEIGHT;
+	drm->mode_config.min_height = 1;
 	drm->mode_config.max_height = HEIGHT;
 	drm->mode_config.preferred_depth = 8;
 	drm->mode_config.funcs = &mode_config_funcs;
@@ -1005,7 +1079,7 @@ static int init_engine(struct vcb02 *v)
 
 	if (v->planes < 8)
 		load_colours(v, fixed_colours, ARRAY_SIZE(fixed_colours));
-	return clear_bitmap(v);
+	return clear_rows(v, BITMAP_ROWS);
 }
 
 /* Finds a place for the window, from the top down, and opens it. */
