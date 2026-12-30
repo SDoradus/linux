@@ -20,6 +20,7 @@
 #include <linux/export.h>
 #include <linux/init.h>
 #include <linux/io.h>
+#include <linux/log2.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 
@@ -47,6 +48,7 @@ static const struct qbus_board boards[] __initconst = {
 	{ "delqa", 017774460, 16, 14,    0, 1 },
 	{ "dzq",   017760100,  8,  0, 0300, 2 },
 	{ "dzq",   017760110,  8,  0, 0310, 2 },
+	{ "vcb02", 017777400,  2,  0,    0, 3 },
 };
 
 static void __iomem *iopage;
@@ -129,12 +131,16 @@ static void qbus_release(struct device *dev)
 
 /* ---- finding devices ---- */
 
-/* The highest free vector, or 0. */
+/*
+ * The highest free vector, or 0. A board that uses several is told the first
+ * and puts the number of the others in the low bits, which must be 0 for that.
+ */
 static unsigned int __init vector_alloc(unsigned int count)
 {
+	unsigned int step = roundup_pow_of_two(count);
 	unsigned int i;
 
-	for (i = VECTOR_END / 4 - count; i >= VECTOR_FIRST / 4; i--) {
+	for (i = VECTOR_END / 4 - step; i >= VECTOR_FIRST / 4; i -= step) {
 		if (find_next_bit(vectors, i + count, i) >= i + count) {
 			bitmap_set(vectors, i, count);
 			return i * 4;

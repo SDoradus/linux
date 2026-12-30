@@ -75,6 +75,56 @@ static unsigned int qmap_alloc(struct device *dev, unsigned int n, u64 mask,
 	return i;
 }
 
+/*
+ * Bus addresses that a board answers to itself. The adapter must not answer
+ * there, too: the map registers are taken and stay invalid. -EBUSY if they are
+ * in use, or if some other board answers.
+ */
+int qbus_claim_window(u32 addr, u32 size)
+{
+	unsigned int first = addr >> QMAP_SHIFT, n = size >> QMAP_SHIFT;
+	void __iomem *mem;
+	unsigned long flags;
+	bool taken;
+	u16 val;
+
+	if (!size || (addr | size) & QMAP_MASK || first < QMAP_FIRST ||
+	    first >= QMAP_ENTRIES || n > QMAP_ENTRIES - first)
+		return -EINVAL;
+
+	spin_lock_irqsave(&qmap_lock, flags);
+	taken = find_next_bit(qmap_used, first + n, first) < first + n;
+	if (!taken)
+		bitmap_set(qmap_used, first, n);
+	spin_unlock_irqrestore(&qmap_lock, flags);
+	if (taken)
+		return -EBUSY;
+
+	mem = ioremap(QBUS_MEM_PHYS + addr, sizeof(val));
+	if (!mem) {
+		qbus_release_window(addr, size);
+		return -ENOMEM;
+	}
+	taken = !vax_probe_readw(mem, &val);
+	iounmap(mem);
+	if (taken) {
+		qbus_release_window(addr, size);
+		return -EBUSY;
+	}
+	return 0;
+}
+EXPORT_SYMBOL(qbus_claim_window);
+
+void qbus_release_window(u32 addr, u32 size)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&qmap_lock, flags);
+	bitmap_clear(qmap_used, addr >> QMAP_SHIFT, size >> QMAP_SHIFT);
+	spin_unlock_irqrestore(&qmap_lock, flags);
+}
+EXPORT_SYMBOL(qbus_release_window);
+
 static void qmap_set(unsigned int i, phys_addr_t phys, unsigned int n)
 {
 	u32 entry = QMAP_VALID | (phys >> QMAP_SHIFT);

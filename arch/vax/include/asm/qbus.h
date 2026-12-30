@@ -17,6 +17,9 @@
 #define QBUS_IOPAGE_SIZE	0x2000
 #define QBUS_CSR(octal)		((octal) & (QBUS_IOPAGE_SIZE - 1))
 
+/* The processor sees the 4 MB of the bus here. */
+#define QBUS_MEM_PHYS		0x30000000
+
 /* The bus address of a CSR, as DEC writes it */
 #define QBUS_IOPAGE_ADDR	017760000
 
@@ -59,6 +62,10 @@ static inline void qbus_set_drvdata(struct qbus_device *qdev, void *data)
 int __qbus_register_driver(struct qbus_driver *drv, struct module *owner);
 #define qbus_register_driver(drv) __qbus_register_driver(drv, THIS_MODULE)
 void qbus_unregister_driver(struct qbus_driver *drv);
+
+/* For boards with memory of their own on the bus */
+int qbus_claim_window(u32 addr, u32 size);
+void qbus_release_window(u32 addr, u32 size);
 
 #define module_qbus_driver(drv) \
 	module_driver(drv, qbus_register_driver, qbus_unregister_driver)
